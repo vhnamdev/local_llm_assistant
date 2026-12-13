@@ -1,125 +1,135 @@
 # NIMO — Local Robot Assistant
 
-NIMO là dự án trợ lý robot chạy cục bộ, kết hợp mô hình ngôn ngữ nhỏ tự phát
-triển, nhận dạng giọng nói, thị giác máy tính, điều hướng và các công cụ Rust.
-Mục tiêu là xử lý lệnh trên phần cứng hạn chế, đồng thời giữ các module độc lập
-để kiểm tra và đo hiệu năng.
+NIMO is a local robot assistant combining a custom small language model,
+speech recognition, computer vision, navigation, and Rust tools. The project
+aims to process commands on constrained hardware while keeping each module
+independently testable and measurable.
 
-**Trạng thái:** Ear + SLM + CV đã được triển khai và đo trên Raspberry Pi 5
-16GB. Luồng tìm vật → tiếp cận → gắp → mang về đang ở mức prototype mô phỏng;
-robot chưa tự tìm và mang một vật thật về.
+**Status:** Ear + SLM + CV have been deployed and benchmarked on a Raspberry Pi 5
+with 16GB RAM. The find → approach → grasp → return workflow is a simulation
+prototype; autonomous retrieval of a physical object has not been demonstrated.
 
-## Kiến trúc
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[Microphone trên laptop] --> B[SSH / PCM16 WAV]
+    A[Laptop microphone] --> B[SSH / PCM16 WAV]
     B --> C[Ear: streaming ASR]
-    C --> D[Parser rút gọn và kiểm tra lệnh]
-    D --> E[SLM + Decision đã nạp sẵn]
+    C --> D[Command compaction and validation]
+    D --> E[Preloaded SLM + Decision]
     E --> F[Rust Skills / Tools]
-    F --> G[Kết quả kế hoạch và âm thanh cảm xúc]
-    H[Camera ROS trên Pi] --> I[CV: detector và bounding box]
-    J[Runtime coordinator] -. điều phối tải .-> C
-    J -. điều phối tải .-> I
+    F --> G[Plan results and nonverbal emotion sounds]
+    H[Pi ROS camera] --> I[CV: detector and bounding boxes]
+    J[Runtime coordinator] -. schedules compute .-> C
+    J -. schedules compute .-> I
 ```
 
-- **Ear:** backend streaming Zipformer INT8 cho tiếng Anh; Whisper.cpp vẫn là
-  lựa chọn riêng. Transcript được gửi về trước khi SLM xử lý xong.
-- **Brain:** SLM tự phát triển cùng Decision Model, tổng ngân sách hiện tại
-  **4.959.656 tham số**. ASR, CV và RL được tính riêng.
-- **Eye:** detector YOLO mixed INT8, giữ nhận diện lớp và bounding box.
-- **Navigation:** waypoint → PF/OA/Coordinator → MPC → giới hạn lệnh motor.
-  Bộ A* mới tạo đường vòng trên bản đồ metric đã biết.
-- **Arm/fetch:** FK/IK vị trí, quỹ đạo khớp và state machine nhiệm vụ đang được
-  kiểm tra trên mô hình tay giả định 5 khớp định vị + kẹp.
-- **Mouth:** âm thanh cảm xúc không lời; không dùng TTS.
+- **Ear:** streaming Zipformer INT8 for English, with Whisper.cpp available as
+  a separate backend. The transcript is delivered before SLM planning finishes.
+- **Brain:** a custom SLM and Decision Model with a current combined budget of
+  **4,959,656 parameters**. ASR, CV, and RL models are accounted for separately.
+- **Eye:** a mixed-INT8 YOLO detector retaining object classes and bounding boxes.
+- **Navigation:** waypoints → PF/OA/Coordinator → MPC → motor command limits.
+  The new A* planner generates detours through a known metric map.
+- **Arm/fetch:** forward kinematics, position-only inverse kinematics, joint
+  trajectory candidates, and mission states tested with a provisional model
+  containing five positioning joints and a gripper.
+- **Mouth:** nonverbal emotion sounds, without text-to-speech.
 
-SLM được nạp **trước khi runtime báo ready** và giữ trong RAM suốt phiên.
-Trong lúc Ear nhận dạng, SLM chờ; parser chấp nhận lệnh thì SLM suy luận ngay.
-CV 640px tiếp tục chạy song song, lượt 960px chờ đến khi phiên xử lý giọng nói
-đã rảnh một giây. Mặc định client chỉ lập kế hoạch, không kết nối motor.
+The SLM loads **before the runtime announces readiness** and stays in RAM for
+that session. It waits while Ear transcribes, then runs once the parser accepts
+the command. CV continues at 640px; new 960px passes wait until voice processing
+has been idle for one second. By default, the client only plans motion and does
+not connect to a motor backend.
 
-## Trạng thái và kết quả đo
+## Status and measurements
 
-Kết quả ngày **12/12/2026**, trên Pi 5 16GB, với 92 lượt gửi file WAV có sẵn
-qua SSH; không tính thời gian thu microphone:
+Results from **December 12, 2026**, on a Pi 5 with 16GB RAM, using 92 requests
+with prerecorded WAV files over SSH. Microphone recording time is excluded.
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 | --- | ---: |
-| Thời gian có transcript — trung vị / p95 / tối đa | 1,51s / 2,51s / 2,73s |
-| Phản hồi đầy đủ gồm SLM — p95 / tối đa | 3,37s / 3,68s |
-| Tốc độ suy luận CV | 3,94 lượt/giây |
-| PSS các tiến trình trong một mẫu đo cuối | khoảng 900MiB |
-| Swap tại mẫu đo đó | 0 |
-| Khởi động toàn phiên, gồm model và camera | khoảng 15s, một lần mỗi phiên |
+| Transcript latency — median / p95 / maximum | 1.51s / 2.51s / 2.73s |
+| Full response including SLM — p95 / maximum | 3.37s / 3.68s |
+| CV inference throughput | 3.94 inferences/s |
+| Combined process PSS in one end-of-run snapshot | approximately 900MiB |
+| Swap in that snapshot | 0 |
+| Session startup, including models and camera | approximately 15s, once per session |
 
-Cả 92 transcript giữ nguyên so với chạy riêng. Đây là kiểm tra độ ổn định khi
-chịu tải, **không phải đánh giá độ chính xác 100%** hay bằng chứng vượt Whisper
-Small trong mọi hội thoại. PSS ở bảng là một mẫu đo, không phải đỉnh RAM.
+All 92 transcripts matched their standalone outputs. This demonstrates
+stability under the tested load, **not 100% recognition accuracy** or superiority
+over Whisper Small across general conversation. The PSS figure is a snapshot,
+not a measured memory peak.
 
-Các giới hạn hiện tại:
+Current limitations:
 
-- Độ trễ quan sát camera p95 khoảng **465ms**, chưa đạt ngưỡng 250ms của dự án.
-- Chưa đo toàn bộ Ear + SLM + CV + RL/MPC cùng hoạt động khi robot di chuyển.
-- Prototype fetch dùng vị trí vật thể từ cảnh giả lập; xác nhận gắp/đặt là mock
-  chỉ khi bật rõ. Chế độ mặc định dừng chờ backend tay được xác minh.
-- Số DOF, kích thước và giới hạn tay thật chưa được xác nhận. Chưa điều khiển
-  servo, xác minh gắp vật thật hoặc train RL cho tay trong phần phát triển này.
+- Camera observation age is approximately **465ms at p95**, exceeding the
+  project's 250ms freshness limit.
+- Concurrent Ear + SLM + CV + RL/MPC operation while driving has not been measured.
+- The fetch prototype uses an oracle object pose from the simulated scene.
+  Grasp/place acknowledgements are mocked only when explicitly enabled; the
+  default demo waits for a verified arm backend.
+- The physical arm's DOF, dimensions, and limits remain unconfirmed. This
+  development has not executed servo commands, verified physical grasps, or
+  trained an arm RL policy.
 
-Chi tiết: [báo cáo runtime](ear/runs/runtime_integration_20261212/REPORT.md),
-[báo cáo fetch](navigation/runs/fetch_v1/REPORT.md).
+See the [runtime report](ear/runs/runtime_integration_20261212/REPORT.md) and
+[fetch report](navigation/runs/fetch_v1/REPORT.md).
 
-## Bắt đầu
+## Getting started
 
-### Clone và chuẩn bị dữ liệu
+### Clone and prepare assets
 
 ```bash
 git clone https://github.com/vhnamdev/local_llm_assistant.git
 cd local_llm_assistant
 ```
 
-Repo chứa mã nguồn, test, cấu hình nguồn và tài liệu. **Dataset, checkpoint,
-model tải về, bản build, SDK native và phần lớn kết quả thực nghiệm không nằm
-trong Git.** Clone repo chưa đủ để chạy các lệnh cần model.
+The repository contains source code, tests, source configuration, and
+documentation. **Datasets, checkpoints, downloaded models, build outputs,
+native SDKs, and most experiment artifacts are excluded from Git.** Cloning
+alone is insufficient to run commands that require model assets.
 
-Chuẩn bị hoặc huấn luyện weights theo từng module, cùng manifest/bundle mà
-pipeline tương ứng yêu cầu. Một số cấu hình thực nghiệm lưu đường dẫn cục bộ;
-cần kiểm tra lại đường dẫn và danh tính checkpoint khi đổi máy. Không sao chép
-binary x86 sang Pi ARM64.
+Prepare or train the weights for each module, together with the manifests or
+bundles required by its pipeline. Some experiment configurations contain local
+paths; verify paths and checkpoint identities when moving to another machine.
+Build native components for the target architecture rather than copying x86
+binaries to an ARM64 Pi.
 
-Xem hướng dẫn thành phần thay vì coi đây là một bộ cài tự động cho mọi robot:
+Follow the component guides; this repository is not a universal robot installer:
 
-- [Triển khai Pi](deployment/README.md)
-- [Streaming Ear và model/SDK](ear/ZIPFORMER.md)
+- [Pi deployment](deployment/README.md)
+- [Streaming Ear models and SDK](ear/ZIPFORMER.md)
 - [Whisper.cpp](ear/README.md)
-- [Eye và detector](eye/README.md)
+- [Eye and detector](eye/README.md)
 - [Brain/inference](brain/inference/README.md)
 - [Navigation](navigation/README.md)
 
-### Dùng audio trên Pi đã triển khai
+### Use audio with an already configured Pi
 
-Cần Python, OpenSSH trên laptop và Pi đã có launcher `~/nimo/audio`, model,
-SDK cùng camera ROS MentorPi. Từ PowerShell tại thư mục repo:
+The laptop needs Python and OpenSSH. The Pi must already have the `~/nimo/audio`
+launcher, models, SDK, and MentorPi ROS camera configured. From PowerShell in
+the repository root:
 
 ```powershell
 py -m pip install numpy sounddevice
 py ear/laptop_audio.py --host pi@raspberrypi.local --robot
 ```
 
-Giữ phiên mở, nhấn Enter để thu âm. Model được giữ sẵn giữa các yêu cầu.
-Backend robot hiện hỗ trợ tiếng Anh. Để thử file thay cho microphone:
+Keep the session open and press Enter to record. Models remain loaded between
+requests. The robot backend currently supports English. To use an existing file
+instead of the microphone:
 
 ```powershell
 py ear/laptop_audio.py --host pi@raspberrypi.local --robot --wav command.wav --save-response response01.wav
 ```
 
-Input là WAV PCM16 mono 16kHz, tối đa 500KB. Chọn tên output mới.
-Xem [hướng dẫn Windows/audio](ear/WINDOWS_AUDIO.md) về cài đặt và giao thức.
+Input must be PCM16 mono 16kHz WAV, at most 500KB. Choose a new output filename.
+See the [Windows/audio guide](ear/WINDOWS_AUDIO.md) for setup and protocol details.
 
-### Kiểm tra planner, FK/IK và mission trên PC
+### Test the planner, FK/IK, and mission logic on a PC
 
-Ví dụ môi trường Linux cho các test cơ bản không cần checkpoint:
+Example Linux environment for the basic tests, which do not require checkpoints:
 
 ```bash
 python3 -m venv .venv
@@ -129,32 +139,34 @@ python -m pip install -r navigation/requirements-simulation.txt
 python -m unittest navigation.test_fetch -q
 ```
 
-Demo sau cần thêm môi trường Torch, checkpoint/bundle navigation đã chuẩn bị
-và Rust toolchain hỗ trợ edition 2024:
+The following demo additionally requires a configured Torch environment,
+prepared navigation checkpoints/bundle, and a Rust toolchain supporting
+edition 2024:
 
 ```bash
 cargo build --manifest-path skills/Cargo.toml --bin nimo_skill_bridge
 PYTHONPATH=brain python -m navigation.fetch_demo --report /tmp/fetch_guarded01.json
 ```
 
-Mặc định demo tới vị trí tiếp cận và chờ backend tay. Dùng
-`--mock-manipulation` chỉ để kiểm tra chu trình giả lập đi–về; nó không mô phỏng
-tiếp xúc gắp và không chứng minh gắp thành công. Chọn report path mới mỗi lần.
-Xem [hướng dẫn phát triển fetch/tay](navigation/FETCH_DEVELOPMENT.md).
+By default, the demo reaches the approach position and waits for an arm backend.
+Use `--mock-manipulation` only to exercise the simulated return lifecycle; it
+does not simulate grasp contact or demonstrate successful physical grasping.
+Choose a new report path for each run. See the
+[fetch/arm development guide](navigation/FETCH_DEVELOPMENT.md).
 
-## Cấu trúc repo
+## Repository structure
 
-| Thư mục | Nội dung |
+| Directory | Contents |
 | --- | --- |
-| `brain/` | Model, tokenizer, chuẩn bị dữ liệu, training, Decision và inference |
-| `ear/` | Adapter ASR, client audio và runtime SSH |
-| `eye/` | Detector, camera bridge và runtime CV |
-| `mouth/` | Âm thanh cảm xúc và player |
-| `navigation/` | RL/MPC, planner, mô phỏng và prototype fetch/tay |
-| `skills/` | Rust Skills và dispatcher |
-| `tools/` | Các primitive/tool Rust |
-| `deployment/` | Launcher và hướng dẫn triển khai Pi |
+| `brain/` | Model, tokenizer, data preparation, training, Decision, and inference |
+| `ear/` | ASR adapters, audio client, and SSH runtime |
+| `eye/` | Detector, camera bridge, and CV runtime |
+| `mouth/` | Nonverbal emotion sounds and player |
+| `navigation/` | RL/MPC, route planner, simulation, and fetch/arm prototype |
+| `skills/` | Rust Skills and dispatcher |
+| `tools/` | Rust tools and primitives |
+| `deployment/` | Pi launchers and deployment instructions |
 
-Đọc [GOAL.md](GOAL.md) để nắm mục tiêu và ràng buộc;
-[PROJECT_STATUS.md](PROJECT_STATUS.md) ghi bằng chứng, tiến độ và việc còn thiếu.
-Các mục lịch sử trong tài liệu không thay thế trạng thái mới nhất.
+Read [GOAL.md](GOAL.md) for objectives and constraints.
+[PROJECT_STATUS.md](PROJECT_STATUS.md) records evidence, progress, and open work.
+Historical sections in the documentation do not supersede the latest status.
