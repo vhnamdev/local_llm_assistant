@@ -1,0 +1,148 @@
+"""Finite-shooting receding-horizon control, separate from motor-only Safety."""
+from dataclasses import dataclass, asdict
+import math
+
+import numpy as np
+
+from .core import vector, obstacles, rotation, bounded_velocity, motor_limits
+
+
+@dataclass
+class VelocityPID:
+    """Body-velocity feedback seam; wheel RPM/actuator calibration is still external."""
+    kp: float = .5
+    ki: float = .1
+    kd: float = 0.
+
+    def __post_init__(self):
+        if not all(math.isfinite(v) and v >= 0 for v in (self.kp,self.ki,self.kd)):
+            raise ValueError('PID gains must be finite and nonnegative')
+        self.reset()
+
+    def reset(self):
+        self.integral = np.zeros(3)
+        self.previous = None
+
+    def contract(self):
+        return {'kind':'body_velocity_pid_v1','kp':self.kp,'ki':self.ki,'kd':self.kd}
+
+    def refine(self, reference, state, route, circles, cfg):
+        reference = bounded_velocity(reference,cfg)
+        state = vector(state,6,'PID state')
+        error = reference-state[3:]
+        derivative = np.zeros(3) if self.previous is None else (error-self.previous)/cfg.dt
+        limits = np.array([cfg.max_speed,cfg.max_speed,cfg.max_yaw_rate])
+        integral = np.clip(self.integral+cfg.dt*error,-limits,limits)
+        raw = reference+self.kp*error+self.ki*integral+self.kd*derivative
+        bounded = bounded_velocity(raw,cfg)
+        self.integral = np.where((raw-bounded)*error <= 0,integral,self.integral)
+        self.previous = error
+        output = bounded_velocity(reference+self.kp*error+self.ki*self.integral+self.kd*derivative,cfg)
+        return output, {'status':'ok','velocity_error':error.tolist()}
+
+
+@dataclass(frozen=True)
+class ShootingMPC:
+    horizon: int = 20
+    directions: int = 16
+    reference_weight: float = .12
+    progress_weight: float = 4.
+
+    def __post_init__(self):
+        if type(self.horizon) is not int or not 2 <= self.horizon <= 60 or type(self.directions) is not int or not 4 <= self.directions <= 64:
+            raise ValueError('Invalid MPC horizon/direction count')
+        if not all(math.isfinite(v) and v > 0 for v in (self.reference_weight, self.progress_weight)):
+            raise ValueError('MPC costs must be finite and positive')
+
+    def contract(self):
+        return {'kind': 'finite_shooting_mpc_v1', **asdict(self)}
+
+    def refine(self, reference, state, route, circles, cfg):
+        reference = bounded_velocity(reference, cfg)
+        state = vector(state, 6, 'MPC state')
+        circles = obstacles(circles)
+        if np.linalg.norm(state[3:5]) > cfg.max_speed+1e-9 or abs(state[5]) > cfg.max_yaw_rate+1e-9:
+            return motor_limits(np.zeros(3),state[3:],cfg), {'status':'state_limits_braking'}
+        if route.complete:
+            return motor_limits(np.zeros(3), state[3:], cfg), {'status': 'complete'}
+        # Candidate0 tracks RL; alternatives hold world directions before returning toward the goal.
+        angles = np.arange(self.directions) * (2 * math.pi / self.directions)
+        directions = np.column_stack((np.cos(angles), np.sin(angles)))
+        targets = np.vstack(([0., 0.], directions * cfg.max_speed, directions * (.5 * cfg.max_speed), [0., 0.]))
+        count = len(targets)
+        positions = np.tile(state[:2], (count, 1))
+        yaw = np.full(count, state[2])
+        velocity = np.tile(state[3:5], (count, 1))
+        wz = np.full(count, state[5])
+        indices = np.full(count, route.index, dtype=int)
+        invalid = np.zeros(count, dtype=bool)
+        cost = np.zeros(count)
+        first = None
+        for step in range(self.horizon):
+            c, s = np.cos(yaw), np.sin(yaw)
+            world_target = targets.copy()
+            if step >= (3 * self.horizon) // 4:
+                delta = route.points[np.minimum(indices, len(route.points)-1)] - positions
+                lengths = np.linalg.norm(delta, axis=1)
+                world_target[1:-1] = delta[1:-1] * (cfg.max_speed / np.maximum(lengths[1:-1], cfg.waypoint_radius))[:, None]
+            body_target = np.column_stack((c * world_target[:, 0] + s * world_target[:, 1],
+                                           -s * world_target[:, 0] + c * world_target[:, 1]))
+            body_target[0] = reference[:2]
+            body_target[indices == len(route.points)] = 0.
+            delta_v = body_target - velocity
+            lengths = np.linalg.norm(delta_v, axis=1)
+            velocity += delta_v * np.minimum(1., cfg.acceleration * cfg.dt / np.maximum(lengths, 1e-12))[:, None]
+            target_wz = np.full(count, reference[2])
+            target_wz[indices == len(route.points)] = 0.
+            wz += np.clip(target_wz-wz, -cfg.yaw_acceleration*cfg.dt, cfg.yaw_acceleration*cfg.dt)
+            world_v = np.column_stack((c * velocity[:, 0] - s * velocity[:, 1], s * velocity[:, 0] + c * velocity[:, 1]))
+            previous = positions.copy()
+            positions += cfg.dt * world_v
+            yaw += cfg.dt * wz
+            if first is None:
+                first = np.column_stack((velocity.copy(), wz.copy()))
+                cost += .03 * np.square((first-state[3:]) / [cfg.max_speed,cfg.max_speed,cfg.max_yaw_rate]).sum(axis=1)
+            cost += self.reference_weight * np.square((velocity-reference[:2]) / cfg.max_speed).sum(axis=1) / self.horizon
+            if len(circles):
+                old_circles = circles[:, :2] + step * cfg.dt * circles[:, 3:]
+                offsets = old_circles[None, :, :] - previous[:, None, :]
+                changes = cfg.dt * (circles[None, :, 3:] - world_v[:, None, :])
+                denom = np.square(changes).sum(axis=2)
+                t = np.clip(-(offsets*changes).sum(axis=2) / np.maximum(denom,1e-12),0.,1.)
+                gaps = np.linalg.norm(offsets+t[:,:,None]*changes,axis=2)-circles[None,:,2]-cfg.robot_radius
+                gap = gaps.min(axis=1)
+                invalid |= gap < cfg.margin
+                cost += .02 * np.square(np.clip((cfg.margin+.12-gap)/.12,0.,1.)) / self.horizon
+            for _ in range(len(route.points)):
+                near = (indices < len(route.points)) & (np.linalg.norm(route.points[np.minimum(indices,len(route.points)-1)]-positions,axis=1) <= cfg.waypoint_radius)
+                if not near.any():
+                    break
+                indices[near] += 1
+        remaining = np.zeros(count)
+        for i in range(len(route.points)):
+            active = indices == i
+            tail = np.linalg.norm(np.diff(route.points[i:],axis=0),axis=1).sum()
+            remaining[active] = np.linalg.norm(route.points[i]-positions[active],axis=1)+tail
+        cost += self.progress_weight * remaining / cfg.max_speed
+        cost[invalid] = np.inf
+        if not np.isfinite(cost).any():
+            # Infeasible forecasts do not bypass finite braking capability.
+            return motor_limits(np.zeros(3),state[3:],cfg), {'status':'infeasible_braking','candidates':count}
+        selected = int(np.argmin(cost))
+        return first[selected].copy(), {'status':'ok','candidate':selected,'candidates':count,
+                                       'tracking_rl':selected==0,'cost':float(cost[selected])}
+
+
+def execution_control(execution):
+    if execution.get('fusion') not in ('axis','whole') or set(execution) != {'fusion','control'}:
+        raise ValueError('Invalid execution contract')
+    values = execution['control']
+    if values is None:
+        return None
+    values = dict(values)
+    kind = values.pop('kind',None)
+    if kind == 'finite_shooting_mpc_v1':
+        return ShootingMPC(**values)
+    if kind == 'body_velocity_pid_v1':
+        return VelocityPID(**values)
+    raise ValueError('Unknown control contract')

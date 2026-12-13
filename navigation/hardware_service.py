@@ -1,0 +1,209 @@
+"""Pi task executor: fresh RF2O/LiDAR -> frozen experts/Coordinator -> MPC -> motor bridge."""
+import argparse
+from dataclasses import replace
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import socketserver
+import subprocess
+import threading
+import time
+import numpy as np
+
+from .hardware_io import BRIDGE,SERVICE,JsonClient,feedback
+
+ROOT=Path(__file__).resolve().parents[1]
+# vendor processes that write motor commands; stopped during NIMO motor ownership, restored after
+VENDOR_MOTOR_WRITERS=('/controller/odom_publisher','/app/hand_gesture')
+SETUP='source /opt/ros/humble/setup.bash && source /home/ubuntu/third_party_ros2/third_party_ws/install/setup.bash && source /home/ubuntu/ros2_ws/install/setup.bash && export PYTHONPATH=/home/ubuntu/shared/nimo_motion:$PYTHONPATH && export MACHINE_TYPE=MentorPi_Mecanum && '
+
+
+def container_processes(fragment):
+    script="from pathlib import Path\nimport json\nrows=[]\nfor p in Path('/proc').iterdir():\n if not p.name.isdigit():continue\n try:a=p.joinpath('cmdline').read_bytes().decode().split(chr(0))[:-1]\n except (OSError,UnicodeError):continue\n if any("+repr(fragment)+" in arg for arg in a[:2]):rows.append([int(p.name),a])\nprint(json.dumps(rows))"
+    result=subprocess.check_output(['docker','exec','-u','ubuntu','MentorPi','python3','-c',script],text=True)
+    return [row for row in json.loads(result) if any(fragment in arg for arg in row[1][:2])]
+
+
+class RosProcesses:
+    def __init__(self,enabled,folder):self.enabled=enabled;self.folder=folder;self.jobs=[];self.original=[]
+
+    def launch(self,module,pidfile):
+        path=Path('/home/pi/docker/tmp')/pidfile
+        if path.exists():raise RuntimeError(f'Existing PID file requires owner check: {path}')
+        log=(self.folder/f'{module}.log').open('w')
+        job=subprocess.Popen(['docker','exec','-u','ubuntu','MentorPi','bash','-c',SETUP+'exec python3 -u -m navigation.'+module+(' --enable-motors' if module=='ros_motor_bridge' and self.enabled else '')],stdout=log,stderr=subprocess.STDOUT)
+        self.jobs.append((job,pidfile,log,module))
+        deadline=time.monotonic()+15
+        while not path.exists():
+            if job.poll() is not None:raise RuntimeError(f'{module} exited; see its log')
+            if time.monotonic()>deadline:raise RuntimeError(f'{module} startup timed out')
+            time.sleep(.05)
+
+    def start(self):
+        shared=Path('/home/pi/docker/tmp/nimo_motion/navigation');shared.mkdir(parents=True,exist_ok=True)
+        for name in ('__init__.py','hardware_io.py','mentor_driver.py','ros_motor_bridge.py'):
+            (shared/name).write_bytes((ROOT/'navigation'/name).read_bytes())
+        if self.enabled:
+            if len(container_processes('/controller/odom_publisher'))!=1:raise RuntimeError('Expected exactly one vendor odom/motor controller before takeover')
+            for fragment in VENDOR_MOTOR_WRITERS:
+                rows=container_processes(fragment)
+                if len(rows)>1:raise RuntimeError(f'Several vendor processes match {fragment}')
+                if not rows:continue
+                self.original.append((fragment,rows[0]))
+                # vendor nodes catch SIGINT without exiting; escalate to SIGTERM, never SIGKILL
+                for sig in ('INT','TERM'):
+                    subprocess.run(['docker','exec','-u','ubuntu','MentorPi','kill','-'+sig,str(rows[0][0])],check=False)
+                    deadline=time.monotonic()+3
+                    while container_processes(fragment) and time.monotonic()<deadline:time.sleep(.2)
+                    if not container_processes(fragment):break
+                else:raise RuntimeError(f'Vendor process {fragment} did not release motors')
+            self.launch('mentor_driver','nimo_motor_driver.pid')
+        self.launch('ros_motor_bridge','nimo_motor_bridge.pid')
+
+    def close(self):
+        for job,pidfile,log,module in reversed(self.jobs):
+            path=Path('/home/pi/docker/tmp')/pidfile
+            if path.exists():
+                pid=path.read_text().strip()
+                if pid.isdigit():
+                    script="from pathlib import Path;import os,signal; p="+pid+"; a=Path('/proc/'+str(p)+'/cmdline').read_bytes().decode().split(chr(0)); assert "+repr('navigation.'+module)+" in a;os.kill(p,signal.SIGINT)"
+                    subprocess.run(['docker','exec','-u','ubuntu','MentorPi','python3','-c',script],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:job.wait(timeout=5)
+            except subprocess.TimeoutExpired:job.terminate()
+            log.close()
+        for fragment,row in self.original:
+            if not container_processes(fragment):
+                subprocess.run(['docker','exec','-d','-u','ubuntu','MentorPi','bash','-c',SETUP+'exec "$@"','bash',*row[1]],check=False)
+
+
+class Vehicle:
+    def __init__(self,bridge,enabled,log,unknown_m=.4,mount_yaw=0.):
+        import torch
+        from .tasks import load_motion_bundle
+        torch.set_num_threads(1)
+        self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json')
+        self.tasks.navigation.policy_config=self.tasks.config
+        self.tasks.config=replace(self.tasks.config,max_speed=.06,max_yaw_rate=.25,acceleration=.12,yaw_acceleration=.5,waypoint_radius=.06)
+        self.tasks.navigation.config=self.tasks.config
+        # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
+        navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
+        for _ in range(5):
+            now=time.monotonic();navigation.command(np.zeros(6),np.zeros((0,5)),stamp=now,now=now,perception_valid=True,heading_target=0.)
+        navigation.cancel()
+        self.bridge=bridge;self.enabled=enabled;self.log=log;self.unknown_m=unknown_m;self.mount_yaw=mount_yaw;self.lock=threading.RLock();self.owner=None
+        self.last={};self.error=None;self.stopping=threading.Event()
+        self.sent=np.zeros(3)  # last body-velocity command given to the motor board
+        self.processed=None  # stamp of the last sample the controller used
+        self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
+
+    def stop(self):
+        with self.lock:
+            self.tasks.emergency_stop();self.owner=None;self.sent=np.zeros(3)
+            try:self.bridge.request({'op':'stop'})
+            except (OSError,ValueError):pass
+
+    def status(self):
+        with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None}
+
+    def start(self,command,owner):
+        with self.lock:
+            if self.owner is not None:raise ValueError('Another command owns the active task; stop it first')
+            raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw)
+            self.tasks.clear_emergency_stop()
+            try:
+                if command.get('kind')=='move' and set(command)=={'kind','distance_m'}:self.tasks.move(command['distance_m'],state,circles)
+                elif command.get('kind')=='turn' and set(command)=={'kind','angle_rad'}:self.tasks.turn(command['angle_rad'],state,circles)
+                else:raise ValueError('Only validated metric move/turn commands are connected')
+                if self.enabled:self.bridge.request({'op':'arm'})
+            except Exception:self.stop();raise
+            self.owner=owner;self.error=None
+            return self.status()
+
+    def loop(self):
+        while not self.stopping.is_set():
+            started=time.monotonic()
+            with self.lock:
+                try:
+                    raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw)
+                    self.last={'state':state.tolist(),'source_age_s':time.monotonic()-stamp,'obstacles':len(circles)}
+                    scan=raw['scan'];angles=scan['angle_min']+np.arange(len(scan['ranges']))*scan['increment']+self.mount_yaw
+                    front=[v for a,v in zip(angles,scan['ranges']) if abs(math.atan2(math.sin(a),math.cos(a)))<.35 and isinstance(v,(int,float)) and scan['minimum']<=v<=scan['maximum']]
+                    self.last['front_min_m']=min(front) if front else None
+                    if self.owner is None:self.error=None
+                    # Poll fast but compute once per new sample: cuts hold delay without relabelling old data.
+                    # bridge stamps are monotonic()-age, so the same sample jitters by microseconds; sensors run at ~10Hz
+                    if self.owner is not None and (self.processed is None or stamp>self.processed+.005):
+                        self.processed=stamp
+                        # Pose from RF2O; velocity = last command, as in training (board servoes wheel speed).
+                        # RF2O velocity is deadband/noise-dominated at these speeds and stalled the rate limits.
+                        control=state.copy();control[3:]=self.sent;computed=time.monotonic()
+                        command,info=self.tasks.command(control,circles,stamp=stamp,perception_valid=True)
+                        computed=time.monotonic()-computed
+                        if info['status']!='running':self.owner=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'})
+                        else:
+                            if self.enabled:self.bridge.request({'op':'velocity','command':command.tolist(),'stamp':stamp})
+                            self.sent=np.asarray(command,dtype=float)
+                        self.log.write(json.dumps({'time':time.monotonic(),'state':state.tolist(),'control_velocity':control[3:].tolist(),'command':command.tolist(),'task':info,'source_stamp':stamp,'compute_s':computed},allow_nan=False)+'\n');self.log.flush()
+                except Exception as error:
+                    self.error=str(error)
+                    if self.owner is not None:
+                        # status clears error once idle, so keep the stop cause in the trace
+                        self.log.write(json.dumps({'time':time.monotonic(),'stop_error':str(error)})+'\n');self.log.flush()
+                        self.stop()
+            self.stopping.wait(max(.001,.025-(time.monotonic()-started)))
+
+    def close(self):self.stopping.set();self.stop();self.thread.join(3)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--enable-motors',action='store_true')
+    parser.add_argument('--report-dir',required=True,type=Path)
+    parser.add_argument('--unknown-ray-m',type=float,default=.4,help='Assumed obstacle distance for no-return LiDAR rays (owner override)')
+    parser.add_argument('--lidar-yaw-deg',type=float,default=0.,choices=(0.,180.),help='Measured LiDAR mount yaw missing from vendor TF')
+    args=parser.parse_args()
+    if not .4<=args.unknown_ray_m<=2.:parser.error('--unknown-ray-m must be within 0.4..2.0m')
+    if args.report_dir.exists():parser.error('Preserve reports; choose a new directory')
+    if Path(SERVICE).exists() or Path(BRIDGE).exists():parser.error('An existing hardware service/socket must be checked first')
+    args.report_dir.mkdir(parents=True)
+    processes=RosProcesses(args.enable_motors,args.report_dir);vehicle=None;bridge=None;server=None
+    try:
+        processes.start();bridge=JsonClient(BRIDGE)
+        trace=(args.report_dir/'trace.jsonl').open('x');vehicle=Vehicle(bridge,args.enable_motors,trace,args.unknown_ray_m,math.radians(args.lidar_yaw_deg))
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                owner=id(self)
+                try:
+                    while True:
+                        raw=self.rfile.readline(16001)
+                        if not raw:break
+                        try:
+                            if len(raw)>16000:raise ValueError('Oversized task request')
+                            request=json.loads(raw);op=request.get('op')
+                            if op=='status':reply=vehicle.status()
+                            elif op=='stop':vehicle.stop();reply=vehicle.status()
+                            elif op=='start' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner)
+                            else:raise ValueError('Unknown task operation')
+                            result={'ok':True,**reply}
+                        except Exception as error:result={'ok':False,'error':str(error)}
+                        self.wfile.write(json.dumps(result,allow_nan=False).encode()+b'\n');self.wfile.flush()
+                finally:
+                    with vehicle.lock:
+                        if vehicle.owner==owner:vehicle.stop()
+        class Server(socketserver.ThreadingUnixStreamServer):daemon_threads=True
+        server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)
+        def shutdown(*unused):threading.Thread(target=server.shutdown,daemon=True).start()
+        signal.signal(signal.SIGINT,shutdown);signal.signal(signal.SIGTERM,shutdown)
+        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry'}
+        (args.report_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+        print(json.dumps({'ready':SERVICE,**manifest}),flush=True);server.serve_forever(poll_interval=.1)
+    finally:
+        if server:server.server_close();Path(SERVICE).unlink(missing_ok=True)
+        if vehicle:vehicle.close();trace.close()
+        if bridge:bridge.close()
+        processes.close()
+
+
+if __name__=='__main__':main()

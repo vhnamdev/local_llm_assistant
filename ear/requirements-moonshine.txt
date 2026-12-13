@@ -1,0 +1,2 @@
+# Optional experimental English streaming backend; does not replace Whisper.
+moonshine-voice==0.1.6

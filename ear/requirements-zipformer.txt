@@ -1,0 +1,4 @@
+# Optional experimental native streaming backend; existing environments need not change.
+numpy>=1.24,<3
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4

@@ -1,0 +1,137 @@
+"""Supervised headless perception alongside a resident Ear/SLM session."""
+from contextlib import contextmanager
+from collections import deque
+import json
+import multiprocessing as mp
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+@contextmanager
+def camera_source(source):
+    if source!='ros:auto':
+        yield source
+        return
+    # The deployed MentorPi container mounts this directory at /home/ubuntu/shared.
+    with tempfile.TemporaryDirectory(prefix='nimo_audio_',dir='/home/pi/docker/tmp') as folder:
+        folder=Path(folder);bridge=folder/'bridge.py';shutil.copyfile(Path(__file__).with_name('ros_camera.py'),bridge)
+        inner=Path('/home/ubuntu/shared')/folder.name
+        process=subprocess.Popen(['docker','exec','-u','ubuntu','MentorPi','bash','-c',
+                                  'source /opt/ros/humble/setup.bash && exec python3 -u "$1" --socket "$2"',
+                                  'nimo-camera',str(inner/'bridge.py'),str(inner/'camera.sock')],stdout=sys.stderr)
+        try:
+            deadline=time.monotonic()+25
+            while not (folder/'camera.sock').exists():
+                if process.poll() is not None:raise RuntimeError('Camera bridge exited during startup')
+                if time.monotonic()>deadline:raise TimeoutError('Camera bridge startup timed out')
+                time.sleep(.05)
+            yield 'ros:'+str(folder/'camera.sock')
+        finally:
+            try:process.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:process.wait(timeout=3)
+                except subprocess.TimeoutExpired:process.kill();process.wait(timeout=3)
+
+
+def run_vision(connection,busy,idle_since,stop,source,weights,report):
+    """Capture submits latest frames; results drain independently at native timestamps."""
+    cap=eye=None;reader=None;failure=[];records=deque(maxlen=4096);frames=0;observations=0;started=None
+    try:
+        import cv2
+        import torch
+        from eye import Eye
+        from eye.ros_camera import ImageSocketCapture
+        cv2.setNumThreads(1);torch.set_num_threads(1)
+        with camera_source(source) as source:
+            ros=source.startswith('ros:')
+            cap=ImageSocketCapture(source[4:]) if ros else cv2.VideoCapture(int(source) if source.isdigit() else source)
+            ok,frame=cap.read()
+            if not ok:raise ValueError('Cannot read CV source')
+            # Brief SSH gaps between voice jobs are not an idle high-resolution window.
+            eye=Eye(weights=weights,threads=1,high_allowed=lambda:not busy.is_set() and time.monotonic()-idle_since.value>=1.)
+            eye.warmup(frame)
+            started=time.monotonic()
+            def capture():
+                nonlocal frames
+                try:
+                    while not stop.is_set():
+                        ok,image=cap.read()
+                        if not ok:raise ValueError('CV source ended')
+                        stamp=cap.metadata['receipt_monotonic'] if ros else time.monotonic()
+                        eye.submit(image,stamp);frames+=1
+                except Exception as error:
+                    if not stop.is_set():failure.append(str(error))
+            reader=threading.Thread(target=capture,daemon=True);reader.start()
+            connection.send({'ok':True,'event':'cv_ready','weights':str(weights),'low':640,'high':960})
+            while not stop.is_set():
+                if failure:raise RuntimeError(failure[0])
+                with eye.worker.condition:
+                    eye.worker.condition.wait_for(lambda:eye.worker.results or eye.worker.error is not None,timeout=.02)
+                for observation in eye.measurements():
+                    observation['boxes']=observation['boxes'].tolist()
+                    observation['voice_busy']=busy.is_set();records.append(observation);observations+=1
+            stop.set();reader.join(timeout=6)
+            eye.close();cap.release();cap=None
+    except BaseException as error:
+        failure.append(str(error))
+        try:connection.send({'ok':False,'error':str(error)})
+        except (BrokenPipeError,OSError):pass
+    finally:
+        stop.set()
+        if reader is not None:reader.join(timeout=6)
+        if eye is not None:eye.close()
+        if cap is not None:cap.release()
+        if started is not None:
+            data={'module':'nimo.eye.service','source':source,'frames':frames,'elapsed_s':time.monotonic()-started,
+                  'inference_calls':eye.worker.calls,'records':list(records),'observations':observations,
+                  'records_truncated':max(0,observations-len(records)),'errors':failure,
+                  'scope':'Read-only actual measurements; no display predictions, image recording or motion connection.'}
+            try:
+                with Path(report).open('x') as stream:json.dump(data,stream)
+            except OSError as error:print(f'CV report failed: {error}',file=sys.stderr,flush=True)
+        connection.close()
+
+
+class SharedVision:
+    def __init__(self,source,weights,report):
+        if Path(report).exists():raise ValueError('Preserve existing CV report; choose a new path')
+        Path(report).parent.mkdir(parents=True,exist_ok=True)
+        context=mp.get_context('spawn');self.busy=context.Event();self.stop=context.Event();self.idle_since=context.Value('d',0.)
+        self.connection,child=context.Pipe(duplex=False)
+        self.process=context.Process(target=run_vision,args=(child,self.busy,self.idle_since,self.stop,source,weights,report))
+        self.child=child
+
+    def start(self):
+        self.process.start();self.child.close()
+        if not self.connection.poll(70):raise RuntimeError('CV readiness deadline exceeded')
+        ready=self.connection.recv()
+        if not ready.get('ok'):raise RuntimeError(ready.get('error','CV startup failed'))
+        return ready
+
+    def check(self):
+        if self.connection.poll():
+            try:message=self.connection.recv()
+            except EOFError:raise RuntimeError('CV worker disconnected') from None
+            raise RuntimeError(message.get('error','Unexpected CV worker reply'))
+        if not self.process.is_alive():raise RuntimeError('CV worker exited')
+
+    @contextmanager
+    def voice_job(self):
+        self.check();self.busy.set()
+        try:yield
+        finally:
+            self.idle_since.value=time.monotonic();self.busy.clear()
+
+    def close(self):
+        self.stop.set();self.busy.clear()
+        if self.process.pid is not None:
+            self.process.join(timeout=15)
+            if self.process.is_alive():self.process.terminate();self.process.join(timeout=5)
+            if self.process.is_alive():self.process.kill();self.process.join(timeout=5)
+        self.child.close();self.connection.close()

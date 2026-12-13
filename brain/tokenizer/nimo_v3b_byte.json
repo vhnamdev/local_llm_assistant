@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "merges": [],
+  "special_tokens": {
+    "<BOS>": 256,
+    "<EOS>": 257,
+    "<PAD>": 258
+  }
+}

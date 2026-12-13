@@ -2,3 +2,11 @@ matplotlib
 numpy 
 torch
 torch-vision
+scipy
+soundfile
+librosa
+tqdm
+jiwer
+sounddevice
+onnx
+onnxruntime

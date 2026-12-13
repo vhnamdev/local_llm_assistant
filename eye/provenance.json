@@ -1,0 +1,15 @@
+{
+  "origin_project": "/home/ansl/hoang_nam_workplace/multi_agent_ugv",
+  "original_source_sha256": {
+    "vision_agent/vision/near_first.py": "a2e075471974fdd4ab384d2f02c700c58973ebbfe196bfe58933f918b8c6c86b",
+    "vision_agent/tests/test_near_first.py": "51fc3d1183ef697f52d04dae27e27da215b983ddd08f8517223107b74267204d",
+    "vision_agent/yolo26n.pt": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
+  },
+  "model_sha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+  "example": {
+    "origin": "COCO128 train2017",
+    "image_id": "000000000257",
+    "sha256": "ae711135026cbd548fa1e04edc0ee96bce57162587e0238e7f76b4dc46cf4208",
+    "scope": "Public training-image example; not independent accuracy validation."
+  }
+}

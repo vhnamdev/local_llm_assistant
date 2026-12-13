@@ -1,0 +1,71 @@
+<mujoco model="NIMO holonomic base + 6-servo concept arm">
+  <compiler angle="radian"/>
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81"/>
+  <visual>
+    <global offwidth="960" offheight="640"/>
+    <headlight ambient="0.45 0.45 0.45" diffuse="0.7 0.7 0.7"/>
+  </visual>
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.86 0.89 0.92" rgb2="0.97 0.98 1" width="512" height="512"/>
+    <material name="floor" texture="grid" texrepeat="6 6" reflectance="0.05"/>
+  </asset>
+  <worldbody>
+    <light pos="0 -1 4" dir="0 0 -1" castshadow="true"/>
+    <geom name="ground" type="plane" size="3 3 .1" material="floor"/>
+    <site name="goal" type="cylinder" size=".08 .003" pos="1 0 .008" rgba=".1 .8 .45 .8"/>
+    <body name="nimo" pos="0 0 .105">
+      <inertial pos="0 0 0" mass="5" diaginertia=".06 .06 .10"/>
+      <joint name="x" type="slide" axis="1 0 0"/>
+      <joint name="y" type="slide" axis="0 1 0"/>
+      <joint name="yaw" type="hinge" axis="0 0 1"/>
+      <geom name="footprint" type="cylinder" size=".2 .07" rgba=".2 .5 .8 .08" group="3"/>
+      <geom name="chassis" type="box" size=".13 .09 .045" pos="0 0 .02" rgba=".1 .4 .7 1" contype="0" conaffinity="0"/>
+      <geom type="box" size=".09 .065 .02" pos="0 0 .085" rgba=".85 .9 .95 1" contype="0" conaffinity="0"/>
+      <geom type="cylinder" size=".025 .018" pos=".09 0 .125" rgba=".12 .15 .18 1" contype="0" conaffinity="0"/>
+      <geom name="front" type="box" size=".015 .055 .018" pos=".13 0 .055" rgba=".1 .9 .65 1" contype="0" conaffinity="0"/>
+      <!-- Wheels are visual proxies; planar actuators do not model Mecanum rollers. -->
+      <geom type="cylinder" size=".06 .0175" pos=".09 .11 -.045" euler="1.570796 0 0" rgba=".09 .1 .12 1" contype="0" conaffinity="0"/>
+      <geom type="cylinder" size=".06 .0175" pos=".09 -.11 -.045" euler="1.570796 0 0" rgba=".09 .1 .12 1" contype="0" conaffinity="0"/>
+      <geom type="cylinder" size=".06 .0175" pos="-.09 .11 -.045" euler="1.570796 0 0" rgba=".09 .1 .12 1" contype="0" conaffinity="0"/>
+      <geom type="cylinder" size=".06 .0175" pos="-.09 -.11 -.045" euler="1.570796 0 0" rgba=".09 .1 .12 1" contype="0" conaffinity="0"/>
+      <!-- Concept arm: five positioning joints plus one coupled gripper servo. -->
+      <body name="arm_base" pos="0 0 .13">
+        <joint name="arm_base_yaw" type="hinge" axis="0 0 1" range="-2.6 2.6" damping=".15"/>
+        <geom type="cylinder" size=".035 .025" mass=".15" rgba=".22 .25 .3 1" contype="0" conaffinity="0"/>
+        <body name="upper_arm" pos="0 0 .035">
+          <joint name="arm_shoulder" type="hinge" axis="0 1 0" range="-1.4 1.4" damping=".15"/>
+          <geom type="capsule" fromto="0 0 0 0 0 .11" size=".018" mass=".15" rgba=".95 .6 .12 1" contype="0" conaffinity="0"/>
+          <body name="forearm" pos="0 0 .11">
+            <joint name="arm_elbow" type="hinge" axis="0 1 0" range="-1.8 1.8" damping=".12"/>
+            <geom type="sphere" size=".023" mass=".06" rgba=".2 .23 .28 1" contype="0" conaffinity="0"/>
+            <geom type="capsule" fromto="0 0 0 0 0 .10" size=".015" mass=".1" rgba=".95 .6 .12 1" contype="0" conaffinity="0"/>
+            <body name="wrist_pitch" pos="0 0 .1">
+              <joint name="arm_wrist_pitch" type="hinge" axis="0 1 0" range="-1.6 1.6" damping=".1"/>
+              <geom type="capsule" fromto="0 0 0 0 0 .04" size=".014" mass=".06" rgba=".2 .23 .28 1" contype="0" conaffinity="0"/>
+              <body name="wrist_roll" pos="0 0 .04">
+                <joint name="arm_wrist_roll" type="hinge" axis="0 0 1" range="-2.6 2.6" damping=".1"/>
+                <geom type="box" size=".027 .016 .012" mass=".05" rgba=".18 .2 .24 1" contype="0" conaffinity="0"/>
+                <geom type="box" size=".006 .01 .025" pos="-.025 0 .025" mass=".02" rgba=".85 .87 .9 1" contype="0" conaffinity="0"/>
+                <body name="gripper_finger" pos=".025 0 0">
+                  <joint name="arm_gripper" type="slide" axis="1 0 0" range="-.025 .015" damping=".1"/>
+                  <geom type="box" size=".006 .01 .025" pos="0 0 .025" mass=".02" rgba=".85 .87 .9 1" contype="0" conaffinity="0"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="vx" joint="x" kv="100" ctrlrange="-.3 .3" forcerange="-2 2"/>
+    <velocity name="vy" joint="y" kv="100" ctrlrange="-.3 .3" forcerange="-2 2"/>
+    <velocity name="wz" joint="yaw" kv="5" ctrlrange="-.8 .8" forcerange="-.16 .16"/>
+    <position name="hold_base_yaw" joint="arm_base_yaw" kp="30" kv="1" ctrlrange="-2.6 2.6" forcerange="-1 1"/>
+    <position name="hold_shoulder" joint="arm_shoulder" kp="40" kv="2" ctrlrange="-1.4 1.4" forcerange="-1 1"/>
+    <position name="hold_elbow" joint="arm_elbow" kp="30" kv="1" ctrlrange="-1.8 1.8" forcerange="-1 1"/>
+    <position name="hold_wrist_pitch" joint="arm_wrist_pitch" kp="20" kv=".5" ctrlrange="-1.6 1.6" forcerange="-.5 .5"/>
+    <position name="hold_wrist_roll" joint="arm_wrist_roll" kp="15" kv=".3" ctrlrange="-2.6 2.6" forcerange="-.5 .5"/>
+    <position name="hold_gripper" joint="arm_gripper" kp="30" kv=".5" ctrlrange="-.025 .015" forcerange="-1 1"/>
+  </actuator>
+</mujoco>

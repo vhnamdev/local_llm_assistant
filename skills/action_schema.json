@@ -1,0 +1,219 @@
+{
+  "schema": {
+    "greet": {},
+    "express": {
+      "emotion": [
+        "happy",
+        "gentle",
+        "curious"
+      ]
+    },
+    "follow": {},
+    "approach": {},
+    "stop": {},
+    "stay": {},
+    "move": {
+      "direction": [
+        "forward",
+        "backward"
+      ],
+      "distance_cm": [
+        10,
+        20,
+        30,
+        50,
+        100
+      ]
+    },
+    "turn": {
+      "direction": [
+        "left",
+        "right"
+      ],
+      "angle_deg": [
+        15,
+        30,
+        45,
+        90,
+        180
+      ]
+    },
+    "look": {
+      "object": [
+        "ball",
+        "cup",
+        "block",
+        "toy",
+        "pen",
+        "pencil",
+        "eraser",
+        "sponge",
+        "brush",
+        "sock",
+        "glove",
+        "cloth",
+        "keychain",
+        "notebook",
+        "spoon",
+        "cap"
+      ],
+      "color": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "white",
+        "black",
+        "orange",
+        "purple"
+      ]
+    },
+    "find_object": {
+      "object": [
+        "ball",
+        "cup",
+        "block",
+        "toy",
+        "pen",
+        "pencil",
+        "eraser",
+        "sponge",
+        "brush",
+        "sock",
+        "glove",
+        "cloth",
+        "keychain",
+        "notebook",
+        "spoon",
+        "cap"
+      ],
+      "color": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "white",
+        "black",
+        "orange",
+        "purple"
+      ]
+    },
+    "pick_object": {
+      "object": [
+        "ball",
+        "cup",
+        "block",
+        "toy",
+        "pen",
+        "pencil",
+        "eraser",
+        "sponge",
+        "brush",
+        "sock",
+        "glove",
+        "cloth",
+        "keychain",
+        "notebook",
+        "spoon",
+        "cap"
+      ],
+      "color": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "white",
+        "black",
+        "orange",
+        "purple"
+      ]
+    },
+    "place_object": {
+      "destination": [
+        "tray",
+        "box",
+        "table"
+      ]
+    },
+    "fetch_object": {
+      "object": [
+        "ball",
+        "cup",
+        "block",
+        "toy",
+        "pen",
+        "pencil",
+        "eraser",
+        "sponge",
+        "brush",
+        "sock",
+        "glove",
+        "cloth",
+        "keychain",
+        "notebook",
+        "spoon",
+        "cap"
+      ],
+      "color": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "white",
+        "black",
+        "orange",
+        "purple"
+      ]
+    },
+    "remember": {
+      "object": [
+        "ball",
+        "cup",
+        "block",
+        "toy",
+        "pen",
+        "pencil",
+        "eraser",
+        "sponge",
+        "brush",
+        "sock",
+        "glove",
+        "cloth",
+        "keychain",
+        "notebook",
+        "spoon",
+        "cap"
+      ],
+      "color": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "white",
+        "black",
+        "orange",
+        "purple"
+      ]
+    },
+    "status": {
+      "topic": [
+        "battery",
+        "activity"
+      ]
+    },
+    "no_action": {
+      "reason": [
+        "not_command",
+        "ambiguous",
+        "unsupported",
+        "unsafe",
+        "unavailable"
+      ]
+    }
+  },
+  "arm_skills": [
+    "fetch_object",
+    "pick_object",
+    "place_object"
+  ]
+}

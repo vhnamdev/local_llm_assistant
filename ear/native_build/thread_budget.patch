@@ -1,0 +1,50 @@
+diff --git a/CHANGELOGS.md b/CHANGELOGS.md
+index 9ccc7f6..3a2c855 100644
+--- a/CHANGELOGS.md
++++ b/CHANGELOGS.md
+@@ -1,3 +1,7 @@
++## Unreleased NIMO runtime experiment
++
++- Add a validated CPU thread budget and disable ORT worker spinning when the budget is set.
++
+ # Changelog
+ 
+ All notable user-facing changes to Moonshine Voice are documented in this file.
+diff --git a/core/ort-utils/ort-utils.cpp b/core/ort-utils/ort-utils.cpp
+index 308898f..42114df 100644
+--- a/core/ort-utils/ort-utils.cpp
++++ b/core/ort-utils/ort-utils.cpp
+@@ -6,6 +6,7 @@
+ #include <cstring>
+ #include <filesystem>
+ #include <map>
++#include <stdexcept>
+ #include <vector>
+ 
+ #ifdef _WIN32
+@@ -181,6 +182,25 @@ int ort_performance_core_count() { return 0; }
+ 
+ void ort_configure_cpu_threading(const OrtApi *ort_api,
+                                  OrtSessionOptions *session_options) {
++  const char *requested = std::getenv("MOONSHINE_ORT_NUM_THREADS");
++  if (requested != nullptr) {
++    if (requested[0] < '1' || requested[0] > '8' || requested[1] != '\0') {
++      throw std::invalid_argument("MOONSHINE_ORT_NUM_THREADS must be 1..8");
++    }
++    const int threads = requested[0] - '0';
++    LOG_ORT_ERROR(ort_api,
++                  ort_api->SetIntraOpNumThreads(session_options, threads));
++    LOG_ORT_ERROR(ort_api, ort_api->SetInterOpNumThreads(session_options, 1));
++    LOG_ORT_ERROR(ort_api, ort_api->SetSessionExecutionMode(session_options,
++                                                            ORT_SEQUENTIAL));
++    LOG_ORT_ERROR(ort_api,
++                  ort_api->AddSessionConfigEntry(
++                      session_options, "session.intra_op.allow_spinning", "0"));
++    LOG_ORT_ERROR(ort_api,
++                  ort_api->AddSessionConfigEntry(
++                      session_options, "session.inter_op.allow_spinning", "0"));
++    return;
++  }
+ #ifdef _WIN32
+   const char *forced = std::getenv("MOONSHINE_ORT_SINGLE_THREAD");
+   if (forced != nullptr && forced[0] != '\0' && std::strcmp(forced, "0") != 0) {

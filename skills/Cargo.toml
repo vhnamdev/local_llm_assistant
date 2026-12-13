@@ -1,0 +1,8 @@
+[package]
+name = "nimo_skills"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nimo_tools = { path = "../tools" }
+serde_json = "1"

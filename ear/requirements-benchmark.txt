@@ -1,0 +1,3 @@
+# PC-only scoring; not needed by the Pi runtime.
+jiwer
+whisper-normalizer==1.0.1

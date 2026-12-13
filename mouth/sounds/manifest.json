@@ -1,0 +1,129 @@
+{
+  "origin": "Original procedural nonverbal NIMO chirps; no copied Microduck samples and no TTS.",
+  "format": "PCM16 mono 24000Hz",
+  "nominal_peak_limit": 0.24,
+  "sounds": {
+    "greeting": {
+      "file": "greeting.wav",
+      "duration_s": 0.345,
+      "sha256": "6e3cc7725b404ceb4fd4dc676e5f4a17b2e7679e0fa6653db66535ec61442b02"
+    },
+    "happy": {
+      "file": "happy.wav",
+      "duration_s": 0.43,
+      "sha256": "52f0742a67322016554cdeda42f2116d5a4568e2f979849bb4791ce357842d3d"
+    },
+    "gentle": {
+      "file": "gentle.wav",
+      "duration_s": 0.525,
+      "sha256": "d214f4dc53b047a72e6160614b5fe649cf82a1d14bde4cbda1d586477388f826"
+    },
+    "curious": {
+      "file": "curious.wav",
+      "duration_s": 0.445,
+      "sha256": "d8785069ceefc2706b79b4a9aef920971f94c1926239c1a90f4fb58663fbd754"
+    },
+    "sad": {
+      "file": "sad.wav",
+      "duration_s": 0.545,
+      "sha256": "98e2d7465309370fca78c1674000cd9d398120cb48716005ba4c373427685426"
+    },
+    "angry": {
+      "file": "angry.wav",
+      "duration_s": 0.38,
+      "sha256": "db56395e0a18c49f1672b0bb5eac13180ecfa2544d99d7731386bd03659cf1a5"
+    },
+    "sleepy": {
+      "file": "sleepy.wav",
+      "duration_s": 0.645,
+      "sha256": "3ebc3d631aba7c58c82b8919f809d7a9b9cfe3c063cecceb27a44c2989e1b5ac"
+    },
+    "surprised": {
+      "file": "surprised.wav",
+      "duration_s": 0.305,
+      "sha256": "a91a067789a0e904c4841a1babc6846fa6965430b1c220690f601b6d6c860ed7"
+    },
+    "success": {
+      "file": "success.wav",
+      "duration_s": 0.5,
+      "sha256": "3446b5d5bbb868077b679a14b846ed6c2e749af862303ae8064aaa9016df487f"
+    },
+    "failure": {
+      "file": "failure.wav",
+      "duration_s": 0.435,
+      "sha256": "015e3e14c4c6e5363e4ed5ad53f559e5046bee44ec44262b4cf3311590d9e2aa"
+    },
+    "warning": {
+      "file": "warning.wav",
+      "duration_s": 0.44,
+      "sha256": "2446e9fff4d09a10d379a639c1c2d39fef3dcdb02a5aef86942d78a53891b560"
+    },
+    "thinking": {
+      "file": "thinking.wav",
+      "duration_s": 0.285,
+      "sha256": "f3317c4cee375ee8eb70a208120fdc6dc21bc66669835cfb0681fda6186c0ffa"
+    }
+  },
+  "preview_sequence": [
+    {
+      "sound": "greeting",
+      "start_s": 0.0,
+      "end_s": 0.345
+    },
+    {
+      "sound": "happy",
+      "start_s": 0.645,
+      "end_s": 1.075
+    },
+    {
+      "sound": "gentle",
+      "start_s": 1.375,
+      "end_s": 1.9
+    },
+    {
+      "sound": "curious",
+      "start_s": 2.2,
+      "end_s": 2.645
+    },
+    {
+      "sound": "sad",
+      "start_s": 2.945,
+      "end_s": 3.49
+    },
+    {
+      "sound": "angry",
+      "start_s": 3.79,
+      "end_s": 4.17
+    },
+    {
+      "sound": "sleepy",
+      "start_s": 4.47,
+      "end_s": 5.115
+    },
+    {
+      "sound": "surprised",
+      "start_s": 5.415,
+      "end_s": 5.72
+    },
+    {
+      "sound": "success",
+      "start_s": 6.02,
+      "end_s": 6.52
+    },
+    {
+      "sound": "failure",
+      "start_s": 6.82,
+      "end_s": 7.255
+    },
+    {
+      "sound": "warning",
+      "start_s": 7.555,
+      "end_s": 7.995
+    },
+    {
+      "sound": "thinking",
+      "start_s": 8.295,
+      "end_s": 8.58
+    }
+  ]
+}

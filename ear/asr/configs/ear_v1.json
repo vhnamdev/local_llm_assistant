@@ -1,0 +1,42 @@
+{
+    "audio": {
+        "sample_rate": 16000,
+        "n_fft": 400,
+        "win_length": 400,
+        "hop_length": 160,
+        "n_mels": 80,
+        "f_min": 0,
+        "f_max": 8000,
+        "log_epsilon": 1e-10
+    },
+    "model": {
+        "cnn_channels": 128,
+        "cnn_kernel_size": 5,
+        "cnn_stride": 2,
+        "hidden_size": 384,
+        "num_layers": 4,
+        "dropout": 0.1,
+        "vocab_size": 29,
+        "blank_id": 0
+    },
+    "training": {
+        "batch_size": 16,
+        "epochs": 100,
+        "learning_rate": 0.001,
+        "weight_decay": 0.0001,
+        "gradient_clip": 5.0,
+        "num_workers": 4,
+        "patience": 12,
+        "seed": 42,
+        "max_duration": 20.0,
+        "augmentation": true
+    },
+    "streaming": {
+        "chunk_ms": 100,
+        "silence_ms": 500,
+        "pre_roll_ms": 300,
+        "max_utterance_seconds": 12,
+        "vad_threshold": 0.012,
+        "min_speech_ms": 200
+    }
+}

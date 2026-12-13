@@ -1,0 +1,5 @@
+ultralytics==8.4.118
+torchvision
+opencv-python>=4.10
+numpy
+onnxruntime==1.23.2
