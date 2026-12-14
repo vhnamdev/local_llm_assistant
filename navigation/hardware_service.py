@@ -42,6 +42,8 @@ class RosProcesses:
             time.sleep(.05)
 
     def start(self):
+        if self.enabled and len(container_processes('/ros_robot_controller/ros_robot_controller'))!=1:
+            raise RuntimeError('Native motor-board driver is not running; restore ros_robot_controller first')
         shared=Path('/home/pi/docker/tmp/nimo_motion/navigation');shared.mkdir(parents=True,exist_ok=True)
         for name in ('__init__.py','hardware_io.py','mentor_driver.py','ros_motor_bridge.py'):
             (shared/name).write_bytes((ROOT/'navigation'/name).read_bytes())
@@ -75,7 +77,25 @@ class RosProcesses:
             log.close()
         for fragment,row in self.original:
             if not container_processes(fragment):
-                subprocess.run(['docker','exec','-d','-u','ubuntu','MentorPi','bash','-c',SETUP+'exec "$@"','bash',*row[1]],check=False)
+                subprocess.run(['docker','exec','-d','-u','ubuntu','MentorPi','bash','-c',SETUP+'exec "$@"','bash',*row[1]],check=True)
+                deadline=time.monotonic()+5
+                while not container_processes(fragment):
+                    if time.monotonic()>=deadline:raise RuntimeError(f'Vendor motor writer did not restart: {fragment}')
+                    time.sleep(.1)
+
+
+def wait_for_feedback(bridge,*,timeout=8.,unknown_m=.4,mount_yaw=0.):
+    deadline=time.monotonic()+timeout;stamps=[];last_error='Need three distinct valid sensor samples'
+    while time.monotonic()<deadline:
+        try:
+            raw=bridge.request({'op':'snapshot'});now=time.monotonic()
+            _,_,stamp=feedback(raw,now=now,unknown_m=unknown_m,mount_yaw=mount_yaw)
+            if not stamps or stamp>stamps[-1]+.005:stamps.append(stamp)
+            if len(stamps)>=3:return {'source_stamps':stamps,'last_age_s':now-stamp}
+        except (OSError,ValueError) as error:
+            stamps=[];last_error=str(error)
+        time.sleep(.05)
+    raise RuntimeError('Sensors not ready: '+last_error)
 
 
 class Vehicle:
@@ -169,9 +189,12 @@ def main():
     if Path(SERVICE).exists() or Path(BRIDGE).exists():parser.error('An existing hardware service/socket must be checked first')
     args.report_dir.mkdir(parents=True)
     processes=RosProcesses(args.enable_motors,args.report_dir);vehicle=None;bridge=None;server=None
+    def cancel_startup(*unused):raise KeyboardInterrupt
+    for sig in (signal.SIGTERM,signal.SIGHUP):signal.signal(sig,cancel_startup)
     try:
         processes.start();bridge=JsonClient(BRIDGE)
         trace=(args.report_dir/'trace.jsonl').open('x');vehicle=Vehicle(bridge,args.enable_motors,trace,args.unknown_ray_m,math.radians(args.lidar_yaw_deg))
+        sensor_preflight=wait_for_feedback(bridge,unknown_m=args.unknown_ray_m,mount_yaw=math.radians(args.lidar_yaw_deg))
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 owner=id(self)
@@ -195,8 +218,8 @@ def main():
         class Server(socketserver.ThreadingUnixStreamServer):daemon_threads=True
         server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)
         def shutdown(*unused):threading.Thread(target=server.shutdown,daemon=True).start()
-        signal.signal(signal.SIGINT,shutdown);signal.signal(signal.SIGTERM,shutdown)
-        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry'}
+        for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):signal.signal(sig,shutdown)
+        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'sensor_preflight':sensor_preflight,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry'}
         (args.report_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         print(json.dumps({'ready':SERVICE,**manifest}),flush=True);server.serve_forever(poll_interval=.1)
     finally:

@@ -2346,5 +2346,67 @@
       "nonzero_commands_sent": 0
     },
     "lidar_physical_target_check": "awaiting_owner_placed_cardboard_30_to_50cm"
+  },
+  "drive_setup": {
+    "date": "2026-12-14",
+    "state": "installed_but_ground_trial_blocked_invalid_lidar",
+    "installed_launcher": "/home/pi/nimo/motion",
+    "owner_wheels_still_lifted": true,
+    "floor_motion_requests_sent": 0,
+    "sensor_preflight": {
+      "consecutive_distinct_valid_samples_required": 3,
+      "startup_timeout_s": 8,
+      "sensor_timeout_s": 0.25,
+      "invalid_scan_rejected": true
+    },
+    "runtime_limits": {
+      "max_speed_m_s": 0.06,
+      "max_yaw_rad_s": 0.25,
+      "command_lease_s": 0.25
+    },
+    "prerequisites": {
+      "native_board_driver_running_after_reboot": true,
+      "motor_rotation_already_owner_verified_on_stands": true
+    },
+    "lidar_diagnosis": {
+      "whole_robot_power_cycle_completed": true,
+      "vendor_run_mode_stop_start_attempted": true,
+      "raw_crc_valid_frames": 1128,
+      "raw_points": 13536,
+      "raw_nonzero_distances": 0,
+      "recovery_crc_valid_frames": 1302,
+      "recovery_points": 15624,
+      "recovery_nonzero_distances": 0,
+      "physical_target_cm": [
+        30,
+        50
+      ],
+      "physical_target_scan": {
+        "all": 448,
+        "valid_finite": 0,
+        "clear": 0,
+        "null": 1,
+        "zero": 447
+      },
+      "sensor_data_not_usable_for_navigation": true
+    },
+    "verification": {
+      "unit_checks_passed": 15,
+      "launcher_shell_syntax_passed": true,
+      "actual_pi_startup": {
+        "nonzero_motion_requests": 0,
+        "status": "correctly_blocked_invalid_lidar",
+        "exit_code": 1,
+        "vendor_writers_restored": true,
+        "motion_socket_removed": true,
+        "bridge_socket_removed": true
+      },
+      "no_ready_socket_advertised_for_bad_sensors": true
+    },
+    "source_sha256": {
+      "navigation/hardware_service.py": "b6c15f42feb8944f862f3fb4fc4377ddf95dbaeba7b8a2a734373ee5671d3b4f",
+      "deployment/run_motion_pi.sh": "6b71cd082e4aaeb30b415a00918feb50b9498fa230496135be55f97b401de2e9"
+    },
+    "remaining": "Restore valid LiDAR ranging and verify odometry before the supervised10cm floor trial. Ground navigation has not been tested."
   }
 }

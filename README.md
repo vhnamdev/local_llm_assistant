@@ -191,6 +191,38 @@ Input must be PCM16 mono 16kHz WAV, at most 500KB. Choose a new output filename.
 The client uses an SSH connection to the installed Pi launcher; no cloud ASR
 service is required.
 
+### Supervised real-drive session
+
+**Currently blocked:** the MS200 sends all-zero ranges, including with a nearby
+test target after a power cycle. The installed motion launcher correctly
+refuses readiness. Restore reliable LiDAR and odometry before a ground trial.
+Lifted-wheel rotation is verified; ground navigation is not.
+
+Once sensing is restored, start the installed service in a separate laptop
+terminal and keep it open:
+
+```bash
+ssh pi@raspberrypi.local '~/nimo/motion'
+```
+
+It requires the native motor-board driver and three distinct consecutive valid
+sensor samples before printing `ready`. The service retains a 0.06m/s speed
+limit and 250ms deadlines. Ctrl+C stops it and restores vendor motor writers.
+Install [deployment/run_motion_pi.sh](deployment/run_motion_pi.sh) as
+`~/nimo/motion` when preparing another Pi with the same asset/container layout.
+
+After `ready`, use a second laptop terminal:
+
+```powershell
+py ear/laptop_audio.py --host pi@raspberrypi.local --robot --drive --cv-threads 1 --seconds 5
+```
+
+Begin with “Move forward ten centimeters” in a clear supervised area and type
+the exact direction/distance confirmation. Ctrl+C stops the client; S/Esc also
+stops motion on Windows. Microphone recording is turn-based: spoken stop is not
+an always-listening interrupt during movement. Do not treat this as autonomous
+retrieval or verified collision avoidance.
+
 ### Check the planner and FK/IK on a PC
 
 Example Linux environment for a basic check without checkpoints. Local test
