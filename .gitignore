@@ -36,7 +36,8 @@ dist/
 /ear/vendor/
 /ear/native_build/artifacts_*/
 /ear/build_manifest.json
-/ear/asr/exported/
+# Retired scratch-ASR workspace; retained local datasets/checkpoints stay private
+/ear/asr/
 /navigation/source_manifest.json
 
 # Datasets and prepared/tokenized training data (keep data-processing code)
@@ -45,8 +46,6 @@ dist/
 /brain/data/tokenized/
 /brain/data/nimo_*/
 /ear/LibriSpeech
-/ear/asr/data/
-/ear/asr/results/
 datasets/
 
 # Learned weights and generated experiment/deployment output

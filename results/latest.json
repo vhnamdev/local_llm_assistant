@@ -46,11 +46,18 @@
   },
   "latest_verification": {
     "date": "2026-12-14",
-    "python_checks_passed": 49,
+    "python_checks_passed": 71,
     "rust_skills_checks_passed": 5,
     "rust_tools_checks_passed": 1,
     "frozen_dataset_source_hashes_checked": 30,
     "test_files_retained_locally": true,
-    "hardware_actuation_tested": false
+    "hardware_actuation_tested": false,
+    "selected_slm_decision_load_pass": true,
+    "real_rust_motion_plan_pass": true,
+    "source_cleanup_date": "2026-12-14",
+    "obsolete_python_modules_removed": 45,
+    "versioned_readme_exports_removed": 12,
+    "guarded_fetch_rechecked_after_cleanup": true,
+    "published_source_smoke_pass": true
   }
 }

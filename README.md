@@ -187,6 +187,18 @@ Choose a new report path for each run.
 
 ## Repository structure
 
+The maintained language training entry points are
+`brain/training/train_nimo_v43.py` and
+`brain/training/train_nimo_v4_pretrain.py`, with Decision training in
+`brain/decision/train_nimo_v5.py`. Earlier trainer/evaluator variants and completed
+navigation experiment campaigns have been removed from the source tree.
+
+Some shared data generators retain older version names because the current
+schema and dataset preparation still depend on them. They are dependencies,
+not alternative runtime versions. The current ASR runtime uses Zipformer, with
+Whisper.cpp and Moonshine compatibility backends; the superseded scratch CTC
+implementation is no longer maintained here.
+
 | Directory | Contents |
 | --- | --- |
 | `brain/` | Model, tokenizer, data preparation, training, Decision, and inference |
