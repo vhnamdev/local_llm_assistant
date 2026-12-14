@@ -15,6 +15,7 @@ venv/
 test_*.py
 *_test.py
 tests/
+/eye/examples/
 
 # Python/Rust/native build output
 __pycache__/
@@ -34,6 +35,9 @@ dist/
 *.a
 /ear/vendor/
 /ear/native_build/artifacts_*/
+/ear/build_manifest.json
+/ear/asr/exported/
+/navigation/source_manifest.json
 
 # Datasets and prepared/tokenized training data (keep data-processing code)
 /brain/data/raw/
