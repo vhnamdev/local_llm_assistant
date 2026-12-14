@@ -1,0 +1,56 @@
+{
+  "schema": "nimo.latest-results.v1",
+  "updated_at": "2026-12-14",
+  "measurements_date": "2026-12-12",
+  "runtime": {
+    "hardware": "Raspberry Pi5 Model B Rev1.1,16GB",
+    "scope": "92 prerecorded WAV requests (46 cases repeated twice), actual SSH and live camera; excludes microphone capture; full RL/MPC driving load not measured",
+    "requests": 92,
+    "transcripts_match_standalone": true,
+    "recognition_accuracy_estimated": false,
+    "startup_seconds": 14.709,
+    "transcript_latency_seconds": {
+      "median": 1.514,
+      "p95": 2.507,
+      "max": 2.727,
+      "over3s": 0
+    },
+    "full_reply_latency_seconds": {
+      "median": 2.077,
+      "p95": 3.369,
+      "max": 3.676,
+      "over3s": 15
+    },
+    "cv_inferences_per_second": 3.94,
+    "cv_observation_age_p95_ms": 464.5,
+    "cv_freshness_limit_ms": 250,
+    "cv_physical_freshness_pass": false,
+    "combined_process_pss_snapshot_mib": 900.1,
+    "memory_peak_measured": false,
+    "host_swap_snapshot_mib": 0.0
+  },
+  "fetch_prototype": {
+    "platform": "PC numerical simulation; one scripted static-circle scene",
+    "real_rust_waypoint_dispatch": true,
+    "native_rl_mpc_ticks": 135,
+    "base_ticks": 322,
+    "base_collision_in_this_scene": false,
+    "minimum_footprint_clearance_m": 0.080605,
+    "return_position_error_m": 0.009593,
+    "default_result": "waits for verified arm backend",
+    "full_cycle_result": "complete only with explicit mocked grasp/stow/place acknowledgements",
+    "object_pose_source": "simulation oracle, not live CV",
+    "physical_arm_dof_confirmed": false,
+    "physical_grasp_or_delivery_verified": false,
+    "arm_rl_trained": false
+  },
+  "latest_verification": {
+    "date": "2026-12-14",
+    "python_checks_passed": 49,
+    "rust_skills_checks_passed": 5,
+    "rust_tools_checks_passed": 1,
+    "frozen_dataset_source_hashes_checked": 30,
+    "test_files_retained_locally": true,
+    "hardware_actuation_tested": false
+  }
+}

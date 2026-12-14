@@ -73,8 +73,9 @@ Current limitations:
   development has not executed servo commands, verified physical grasps, or
   trained an arm RL policy.
 
-See the [runtime report](ear/runs/runtime_integration_20261212/REPORT.md) and
-[fetch report](navigation/runs/fetch_v1/REPORT.md).
+The latest measured runtime and simulation summaries are published in
+[results/latest.json](results/latest.json). Historical reports and local test
+files are excluded from Git.
 
 ## Getting started
 
@@ -85,8 +86,8 @@ git clone https://github.com/vhnamdev/local_llm_assistant.git
 cd local_llm_assistant
 ```
 
-The repository contains source code, tests, source configuration, and
-documentation. **Datasets, checkpoints, downloaded models, build outputs,
+The repository contains source code, configuration, this README, and a latest
+results summary. **Datasets, checkpoints, downloaded models, build outputs,
 native SDKs, and most experiment artifacts are excluded from Git.** Cloning
 alone is insufficient to run commands that require model assets.
 
@@ -96,14 +97,31 @@ paths; verify paths and checkpoint identities when moving to another machine.
 Build native components for the target architecture rather than copying x86
 binaries to an ARM64 Pi.
 
-Follow the component guides; this repository is not a universal robot installer:
+The source entry points are:
 
-- [Pi deployment](deployment/README.md)
-- [Streaming Ear models and SDK](ear/ZIPFORMER.md)
-- [Whisper.cpp](ear/README.md)
-- [Eye and detector](eye/README.md)
-- [Brain/inference](brain/inference/README.md)
-- [Navigation](navigation/README.md)
+| Component | Entry point |
+| --- | --- |
+| Coordinated Pi launcher | [deployment/run_audio_pi.sh](deployment/run_audio_pi.sh) |
+| Streaming Ear | [ear/zipformer.py](ear/zipformer.py) |
+| SSH audio runtime | [ear/ssh_audio.py](ear/ssh_audio.py) |
+| Desktop audio client | [ear/laptop_audio.py](ear/laptop_audio.py) |
+| Whisper.cpp setup | [ear/setup_whisper_cpp.py](ear/setup_whisper_cpp.py) |
+| Eye | [eye/demo.py](eye/demo.py) |
+| Fetch simulation | [navigation/fetch_demo.py](navigation/fetch_demo.py) |
+
+The current language loader also validates the frozen selection plan at
+`brain/evaluation_reports/nimo_v5_step4/plan.json` and the selected dataset's
+`brain/data/nimo_v3/nimo_v41_byte/{metadata.json,val.jsonl}`. Restore these with
+the matching checkpoints. They are local assets, not generated automatically
+by the launcher.
+
+For the existing Pi layout, install the launcher as `~/nimo/audio`, keep source
+under `~/nimo/current`, and place the Sherpa ONNX SDK under
+`~/nimo/deps/sherpa_onnx`. The model directory is
+`~/nimo/models/zipformer_online_int8`; required filenames are defined by
+`MODEL_FILES` in `ear/zipformer.py`. The tested SDK version is 2.0.4. The runtime
+requires the configured MentorPi ROS camera container. This is a hardware-specific
+layout, not a universal robot installer.
 
 ### Use audio with an already configured Pi
 
@@ -125,18 +143,32 @@ py ear/laptop_audio.py --host pi@raspberrypi.local --robot --wav command.wav --s
 ```
 
 Input must be PCM16 mono 16kHz WAV, at most 500KB. Choose a new output filename.
-See the [Windows/audio guide](ear/WINDOWS_AUDIO.md) for setup and protocol details.
+The client uses an SSH connection to the installed Pi launcher; no cloud ASR
+service is required.
 
-### Test the planner, FK/IK, and mission logic on a PC
+### Check the planner and FK/IK on a PC
 
-Example Linux environment for the basic tests, which do not require checkpoints:
+Example Linux environment for a basic check without checkpoints. Local test
+suites are intentionally excluded from the published repository:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install numpy
 python -m pip install -r navigation/requirements-simulation.txt
-python -m unittest navigation.test_fetch -q
+python - <<'PY'
+import numpy as np
+from navigation.arm import ArmKinematics
+from navigation.route_planner import RoutePlanner
+
+planner = RoutePlanner([-1, -1, 2, 1], radius=.2, margin=.08)
+route = planner.plan([0, 0], [1, 0], [[.5, 0, .12, 0, 0]])
+assert len(route) > 1 and route[-1] == [1., 0.]
+arm = ArmKinematics.concept()
+target = np.array([.2, .03, .245])
+assert np.linalg.norm(arm.forward(arm.inverse(target)) - target) <= .001
+print("Planner and position-only IK check passed.")
+PY
 ```
 
 The following demo additionally requires a configured Torch environment,
@@ -151,8 +183,7 @@ PYTHONPATH=brain python -m navigation.fetch_demo --report /tmp/fetch_guarded01.j
 By default, the demo reaches the approach position and waits for an arm backend.
 Use `--mock-manipulation` only to exercise the simulated return lifecycle; it
 does not simulate grasp contact or demonstrate successful physical grasping.
-Choose a new report path for each run. See the
-[fetch/arm development guide](navigation/FETCH_DEVELOPMENT.md).
+Choose a new report path for each run.
 
 ## Repository structure
 
@@ -167,6 +198,6 @@ Choose a new report path for each run. See the
 | `tools/` | Rust tools and primitives |
 | `deployment/` | Pi launchers and deployment instructions |
 
-Read [GOAL.md](GOAL.md) for objectives and constraints.
-[PROJECT_STATUS.md](PROJECT_STATUS.md) records evidence, progress, and open work.
-Historical sections in the documentation do not supersede the latest status.
+Only this root README and the latest JSON results are published as project
+documentation. Detailed project status, goals, historical reports, test suites,
+datasets, and experiment output remain local and are ignored by Git.

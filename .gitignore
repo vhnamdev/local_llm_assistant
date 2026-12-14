@@ -7,6 +7,15 @@ venv/
 .codex-attachments/
 .DS_Store
 
+# Keep only the root README in the published documentation set
+*.md
+!/README.md
+
+# Local tests remain available for verification, outside the published runtime
+test_*.py
+*_test.py
+tests/
+
 # Python/Rust/native build output
 __pycache__/
 *.py[cod]
@@ -31,7 +40,7 @@ dist/
 /brain/data/processed/
 /brain/data/tokenized/
 /brain/data/nimo_*/
-/ear/LibriSpeech/
+/ear/LibriSpeech
 /ear/asr/data/
 /ear/asr/results/
 datasets/

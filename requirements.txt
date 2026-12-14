@@ -1,7 +1,7 @@
-matplotlib 
-numpy 
+matplotlib
+numpy
 torch
-torch-vision
+torchvision
 scipy
 soundfile
 librosa
