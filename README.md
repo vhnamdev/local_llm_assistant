@@ -77,6 +77,64 @@ The latest measured runtime and simulation summaries are published in
 [results/latest.json](results/latest.json). Historical reports and local test
 files are excluded from Git.
 
+## Paper experiment pilot — December 14, 2026
+
+Three experiment groups used frozen production code and checkpoints, without
+training, parser changes, or checkpoint selection from the evaluation results.
+The aggregate counts, intervals, per-session measurements, and model identities
+are in [results/latest.json](results/latest.json), under `paper_experiments`.
+
+| Experiment | Scope | Result |
+| --- | --- | --- |
+| Language | 25 user-supplied commands; 20 eligible after corpus/schema audit | SLM 18/20; SLM + Decision 18/20; deployed guards 13/20 |
+| Navigation | 1,000 matched simulated scenes per configuration | RL 78.3%; MPC 96.2%; RL + MPC 96.3% success |
+| Resources | Actual Pi 5, live camera, synthetic RL/MPC load; 4 profiles × 3 sessions | Early-text profile: server transcript p95 1.50s; full reply p95 2.08s |
+
+**Language:** the original labels and all failures were retained. Commands 11
+and 12 overlap existing local corpora; 03, 04, and 13 require unsupported lateral
+movement, 40cm, or the bottle class. Eligible strict accuracy has wide command
+bootstrap intervals: SLM and SLM + Decision 75–100%, deployed guards 45–85%.
+Including all supplied commands, capability-adjusted scores are 40/50 for each
+neural arm across paired arm states and 15/25 for deployed guards with the arm
+unavailable. Paired states are not independent commands. The existing parser
+component scores 2/20 on eligible arm-unavailable commands; it is a component
+ablation, not a complete engineered rule baseline.
+
+Decision changed none of the 40 eligible paired-state predictions. Raw neural
+outputs incorrectly move backward for both unsupported lateral commands;
+deployed guards reject them. Guards also reject valid paraphrases, reducing
+strict accuracy. The white bottle is incorrectly interpreted as a white ball.
+The supplied commands now constitute a consumed evaluation set; future parser
+development needs a fresh holdout for an unbiased follow-up score.
+
+**Navigation:** each configuration receives 400 single-static, 400 three-static,
+and 200 crossing-obstacle scenes with the same two mandatory waypoints. RL has
+202 collisions and 15 timeouts; MPC has 0 and 38; RL + MPC has 0 and 37.
+RL + MPC improves success over MPC by only 0.1 percentage point, with paired
+bootstrap 95% interval −0.4 to +0.6. This does **not establish an RL benefit over
+MPC**. These simulations use exact state and metric obstacle geometry.
+
+**Resources:** 16 prerecorded clips of 2.4–5.825s were reused across 12 sessions,
+giving 192 requests. The numerical controller uses synthetic feedback and no
+motor interface. With preload, gated CV, and early text, delivered detections
+range from 4.31 to 4.39 results/s; peak sampled summed PSS for Ear/SLM, CV, and
+control is 1,121MiB, with zero swap. All transcripts match standalone outputs;
+this measures stability, not ASR accuracy. The 723 timed controller ticks in
+that profile stay below 100ms compute time, excluding sensor and motor IO.
+Camera result age p95 remains 380–403ms, exceeding the 250ms target.
+
+Timing starts with a WAV already resident on the Pi and ends at server text
+release or full reply; microphone capture, endpoint detection, upload, and SSH
+delivery are excluded. Startup and cold-first requests are reported separately.
+Three sessions per profile provide limited evidence; these short clips do not
+establish long-conversation latency or accuracy. This workload differs from the
+December 12 measurements above. Physical concurrent driving, sensor freshness,
+and real grasp/delivery remain unverified.
+
+Raw predictions, scene lists, experiment runners, plots, logs, and detailed
+reports remain local and ignored. The public aggregate alone is insufficient
+to reproduce the experiments; a paper would need a separate artifact package.
+
 ## Getting started
 
 ### Clone and prepare assets
