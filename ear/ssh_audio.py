@@ -63,6 +63,8 @@ class AudioSession:
         prepared=compact_command(text)
         if prepared['rejection']:
             action={'skill':'no_action','args':{'reason':prepared['rejection']}}
+        elif prepared['expected_action'] is not None and prepared['expected_action']['skill'] in ('stop','stay'):
+            action=validated_action(prepared['expected_action'],text,False)
         else:
             self.prepare_language()
             action=validated_action(self.planner.predict(prepared['text'],False),text,False)
@@ -136,6 +138,7 @@ def main():
     parser.add_argument('--asr-backend',choices=('whisper','moonshine','zipformer'),default='whisper')
     parser.add_argument('--asr-model',type=Path,help='Local Whisper file or Moonshine/Zipformer model directory; no downloads')
     parser.add_argument('--asr-arch',choices=('small','medium'),default='small',help='Moonshine streaming architecture')
+    parser.add_argument('--cv-threads',type=int,choices=range(1,9),default=2,help='Detector threads; use1 to prioritize voice on the tested Pi')
     parser.add_argument('--cv-source',help='Run coordinated CV; ros:auto starts the existing MentorPi RGB bridge')
     parser.add_argument('--cv-report',type=Path,help='New path for read-only CV measurements at shutdown')
     parser.add_argument('--cv-weights',type=Path,default=Path(__file__).resolve().parents[1]/'eye/models/yolo26n_int8.onnx')
@@ -145,7 +148,7 @@ def main():
     try:
         if args.cv_source:
             from eye.service import SharedVision
-            vision=SharedVision(args.cv_source,args.cv_weights,args.cv_report)
+            vision=SharedVision(args.cv_source,args.cv_weights,args.cv_report,threads=args.cv_threads)
             vision.start()
         session=AudioSession(drive=args.drive,threads=args.threads,asr_backend=args.asr_backend,asr_model=args.asr_model,asr_arch=args.asr_arch)
         if args.asr_backend=='zipformer':session.ear.prepare()

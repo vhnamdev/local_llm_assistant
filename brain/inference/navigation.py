@@ -149,7 +149,7 @@ class LanguageNavigation:
     def command(self,*args,**kwargs):
         with self.lock:return self.tasks.command(*args,**kwargs)
 
-    def submit_waypoint(self,goal,state,circles,*,stamp,now=None):
+    def submit_waypoint(self,goal,state,circles,*,stamp,now=None,planner=None):
         """Explicit operator route through Rust; not a new trained SLM intent."""
         started=time.monotonic();logical_now=started if now is None else now
         with self.lock:
@@ -162,11 +162,14 @@ class LanguageNavigation:
                 raise ValueError('Fresh waypoint feedback required')
             goal=vector(goal,2,'operator waypoint').tolist()
             command=self.skills.navigate_to(goal)
+            waypoints=None if planner is None else self.tasks.plan_waypoints(command['goal'],state,circles,planner)
             ready=logical_now+time.monotonic()-started
             with self.lock:
                 if ticket!=self.generation or self.tasks.navigation.estop:return {'accepted':False,'status':'superseded','route':'operator_waypoint'}
-                if ready-stamp>self.tasks.config.sensor_timeout:raise ValueError('Feedback expired during Rust dispatch')
+                if ready-stamp>self.tasks.config.sensor_timeout:raise ValueError('Feedback expired during route planning or Rust dispatch')
                 task=self.tasks.navigate_to(command['goal'],state,circles,now=ready)
+                if waypoints is not None and self.tasks.phase=='navigation':
+                    self.tasks.navigation.set_route(waypoints,state[:2])
                 return {'accepted':True,'status':'running','route':'operator_waypoint','task':task,
                         'execution':{'backend':'rust_skills','command':command}}
         except (ValueError,RuntimeError,TypeError,KeyError) as error:

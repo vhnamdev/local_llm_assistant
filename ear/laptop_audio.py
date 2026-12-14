@@ -84,6 +84,7 @@ def main():
     parser.add_argument('--language',choices=('en','vi'),default='en')
     parser.add_argument('--threads',type=int,choices=range(1,9),help='Pi ASR threads: robot1, legacy2 by default')
     parser.add_argument('--robot',action='store_true',help='Use installed resident Ear/SLM + coordinated CV launcher')
+    parser.add_argument('--cv-threads',type=int,choices=range(1,9),help='Pi detector threads;1 prioritizes voice, default2 on the updated server')
     parser.add_argument('--cv-source',help='Optional coordinated CV source on Pi; robot defaults to ros:auto')
     parser.add_argument('--cv-report',help='New CV measurement report path on Pi')
     parser.add_argument('--asr-backend',choices=('whisper','moonshine','zipformer'),default='whisper')
@@ -101,6 +102,7 @@ def main():
     if args.robot and args.language!='en':parser.error('The installed streaming robot Ear supports English only')
     if args.robot and (args.asr_model or args.asr_backend!='whisper' or args.asr_arch!='small'):
         parser.error('--robot uses the installed Zipformer; omit separate ASR selection')
+    if args.cv_threads is not None and not (args.cv_source or args.robot):parser.error('--cv-threads requires --cv-source or --robot')
     if args.cv_report and not (args.cv_source or args.robot):parser.error('--cv-report requires --cv-source or --robot')
     if args.robot and args.cv_source is None:args.cv_source='ros:auto'
     if args.cv_source and args.cv_report is None:args.cv_report='/home/pi/nimo/runs/audio_cv_'+uuid.uuid4().hex+'.json'
@@ -117,6 +119,7 @@ def main():
     remote=('~/nimo/audio' if args.robot else '~/nimo/run -u -m ear.ssh_audio')+' --threads '+str(args.threads)
     if not args.robot:remote+=' --asr-backend '+args.asr_backend+' --asr-arch '+args.asr_arch
     if args.asr_model:remote+=' --asr-model '+shlex.quote(args.asr_model)
+    if args.cv_threads is not None:remote+=' --cv-threads '+str(args.cv_threads)
     if args.cv_source:remote+=' --cv-source '+shlex.quote(args.cv_source)+' --cv-report '+shlex.quote(args.cv_report)
     if args.drive:remote+=' --drive'
     process=subprocess.Popen(['ssh','-T','-o','ConnectTimeout=8',args.host,remote],

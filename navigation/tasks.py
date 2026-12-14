@@ -46,7 +46,7 @@ class MotionTasks:
         self.navigation.clear_emergency_stop()
         self.status = 'idle'
 
-    def _start(self, state, goal, circles, now, turn_angle=None):
+    def _start(self, state, goal, circles, now, turn_angle=None, waypoints=None):
         if self.navigation.estop:
             raise ValueError('Emergency stop is latched; explicit clear is required')
         circles = obstacles(circles)
@@ -63,7 +63,7 @@ class MotionTasks:
         self.status,self.phase = 'running','precision'
         self.policy_steps = self.settled = 0
         if turn_angle is None and np.linalg.norm(goal[:2]-state[:2]) > self.config.waypoint_radius:
-            self.navigation.set_route([goal[:2]],state[:2])
+            self.navigation.set_route([goal[:2]] if waypoints is None else waypoints,state[:2])
             self.phase = 'navigation'
         return self.snapshot()
 
@@ -83,12 +83,21 @@ class MotionTasks:
         return self._start(state,np.r_[state[:2],state[2]+angle_rad],circles,
                            time.monotonic() if now is None else float(now),angle_rad)
 
-    def navigate_to(self, goal, state, circles, *, now=None):
+    def navigate_to(self, goal, state, circles, *, now=None, planner=None):
         self.cancel()
         goal=vector(goal,2,'operator waypoint')
         if np.any(np.abs(goal)>5):raise ValueError('Waypoint outside 5m demo map')
-        state=vector(state,6,'task state')
-        return self._start(state,np.r_[goal,state[2]],circles,time.monotonic() if now is None else float(now))
+        state=vector(state,6,'task state');circles=obstacles(circles)
+        waypoints=None if planner is None else self.plan_waypoints(goal,state,circles,planner)
+        return self._start(state,np.r_[goal,state[2]],circles,time.monotonic() if now is None else float(now),waypoints=waypoints)
+
+    def plan_waypoints(self,goal,state,circles,planner):
+        from .route_planner import RoutePlanner
+        state=vector(state,6,'planner state');goal=vector(goal,2,'planner goal');circles=obstacles(circles)
+        if (not isinstance(planner,RoutePlanner) or planner.radius<self.config.robot_radius
+                or planner.margin<self.config.margin or np.any(circles[:,3:]!=0)):
+            raise ValueError('Static-map planner must retain the controller footprint and margin')
+        return planner.plan(state[:2],goal,circles)
 
     def snapshot(self):
         return {'status':self.status,'phase':self.phase,'goal':None if self.goal is None else self.goal.tolist(),

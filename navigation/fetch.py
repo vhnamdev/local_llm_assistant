@@ -7,13 +7,15 @@ from .core import vector,rotation
 class FetchMission:
     hardware_ready=False
 
-    def __init__(self,request,return_pose,search_points,*,now,base_height_m,timeout=180.,sensor_timeout=.25):
+    def __init__(self,request,return_pose,search_points,*,now,base_height_m,timeout=180.,sensor_timeout=.25,approach_only=False):
         if not isinstance(request,dict) or set(request)!={'schema','object','color'} or request['schema']!='nimo.fetch.operator.v1':
             raise ValueError('Expected versioned operator fetch request; frozen SLM schema is unchanged')
         if request['object'] not in ('box','block','ball','cup','toy') or request['color'] not in ('yellow','red','blue','green'):
             raise ValueError('Unsupported operator target')
         if not np.isfinite([now,timeout,sensor_timeout]).all() or timeout<=0 or not 0<sensor_timeout<=.25:
             raise ValueError('Invalid mission time limits')
+        if type(approach_only) is not bool:raise ValueError('Approach-only mode must be boolean')
+        self.approach_only=approach_only
         self.request=request.copy();self.return_pose=vector(return_pose,3,'return pose')
         if not math.isfinite(base_height_m):raise ValueError('Explicit world-to-base height required')
         self.base_height_m=base_height_m
@@ -64,12 +66,12 @@ class FetchMission:
         if self.phase=='search':
             self.index+=1
             if self.index>=len(self.search_points):self._transition('failed')
-        elif self.phase=='approach':self._transition('grasp')
+        elif self.phase=='approach':self._transition('verify_target' if self.approach_only else 'grasp')
         elif self.phase=='return':self._transition('place')
 
     def target_in_base(self,state,*,observation,stamp,now):
         state=self.feedback(state,stamp=stamp,now=now)
-        if self.phase!='grasp' or np.linalg.norm(state[3:])>.005:raise ValueError('Stationary grasp phase required')
+        if self.phase not in ('grasp','verify_target') or np.linalg.norm(state[3:])>.005:raise ValueError('Stationary target verification phase required')
         if (not isinstance(observation,dict) or set(observation)!={'object','color','world_xyz','stamp'}
                 or (observation['object'],observation['color'])!=(self.request['object'],self.request['color'])
                 or not isinstance(observation['stamp'],(int,float)) or not math.isfinite(observation['stamp'])
@@ -79,6 +81,15 @@ class FetchMission:
         self.target=measured
         xy=rotation(state[2]).T@(self.target[:2]-state[:2])
         return np.r_[xy,self.target[2]-self.base_height_m]
+
+    def verify_target(self,observation,*,state,stamp,now):
+        if not self.approach_only or self.phase!='verify_target':raise ValueError('Approach-only target verification required')
+        state=self.feedback(state,stamp=stamp,now=now)
+        if np.linalg.norm(state[:2]-self.approach)>.011:raise ValueError('Base left the approach position')
+        target=self.target_in_base(state,observation=observation,stamp=stamp,now=now)
+        self._transition('complete')
+        return {'object':self.request['object'],'color':self.request['color'],'target_base_xyz':target.tolist(),
+                'stamp':observation['stamp'],'manipulation_performed':False}
 
     def grasp_result(self,*,held,stowed,now):
         self.check(now)

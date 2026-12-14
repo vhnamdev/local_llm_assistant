@@ -1989,5 +1989,318 @@
       "Confirm arm geometry/limits and validate real grasps before claiming autonomous retrieval.",
       "Expand language sample and test whether Decision or RL adds measurable benefit before claiming either contribution."
     ]
+  },
+  "improvements": {
+    "date": "2026-12-14",
+    "language": {
+      "scope": "Known-error repair on consumed user commands, not new holdout accuracy. Unchanged frozen SLM/Decision.",
+      "eligible_before": {
+        "correct": 13,
+        "n": 20
+      },
+      "eligible_after": {
+        "correct": 20,
+        "n": 20
+      },
+      "all_after": {
+        "correct": 22,
+        "n": 25
+      },
+      "unsupported_ids": [
+        "03",
+        "04",
+        "13"
+      ],
+      "unsupported_handling": "Explicit no_action/unsupported; lateral motion,40cm and bottle remain outside the frozen schema.",
+      "development_real_model_paraphrases": 9,
+      "pi_pc_known_predictions_match": true,
+      "stop_stay_fast_path": true,
+      "metric_predictions_still_cross_checked": true
+    },
+    "camera": {
+      "scope": "Actual Pi5, fixed prerecorded16 short clips x2 thread settings x3 sessions. Live read-only ROS RGB and motor-disconnected synthetic RL/MPC. Fixed existing audio planner to isolate CV thread effect. Server timing excludes capture/upload/SSH. Repeated requests, not independent speakers.",
+      "summary": {
+        "one_thread": {
+          "sessions": 3,
+          "requests": 48,
+          "text_release_p95_s": 1.5029037615999867,
+          "text_release_max_s": 1.5807536930001334,
+          "full_reply_p95_s": 2.051870263999831,
+          "full_reply_max_s": 2.1743850729999394,
+          "per_session_cv_hz": [
+            4.24646316302009,
+            4.147826062870074,
+            4.255956302369967
+          ],
+          "per_session_cv_age_p95_s": [
+            0.3810247146496522,
+            0.4225763820000791,
+            0.42654969269999576
+          ],
+          "per_session_cpu_mean_percent": [
+            73.07011494252875,
+            73.95542168674699,
+            74.92588235294116
+          ],
+          "control_ticks": 691,
+          "control_compute_max_s": 0.07929322400013916,
+          "control_compute_over100ms": 0,
+          "control_compute_over250ms": 0,
+          "peak_sampled_pss_mib": 1123.0078125,
+          "max_swap_bytes": 0,
+          "all_transcripts_match_standalone": true,
+          "throttle_after": [
+            "throttled=0x0",
+            "throttled=0x0",
+            "throttled=0x0"
+          ]
+        },
+        "two_threads": {
+          "sessions": 3,
+          "requests": 48,
+          "text_release_p95_s": 1.8414881682999749,
+          "text_release_max_s": 1.9422582780002813,
+          "full_reply_p95_s": 2.476475256800268,
+          "full_reply_max_s": 2.6777286310002637,
+          "per_session_cv_hz": [
+            4.841888807879027,
+            4.78254142884007,
+            4.790356996037808
+          ],
+          "per_session_cv_age_p95_s": [
+            0.35258911869984777,
+            0.3548073812498842,
+            0.3476622616001805
+          ],
+          "per_session_cpu_mean_percent": [
+            86.05046728971962,
+            85.56826923076923,
+            84.71142857142856
+          ],
+          "control_ticks": 865,
+          "control_compute_max_s": 0.10533127999997305,
+          "control_compute_over100ms": 4,
+          "control_compute_over250ms": 0,
+          "peak_sampled_pss_mib": 1120.6015625,
+          "max_swap_bytes": 0,
+          "all_transcripts_match_standalone": true,
+          "throttle_after": [
+            "throttled=0x0",
+            "throttled=0x0",
+            "throttled=0x0"
+          ]
+        }
+      },
+      "decision": "Keep640/960 and mixedINT8 model.2 CV threads improve throughput and result age while keeping tested transcripts below3s, at the cost of higher CPU and slower Ear/SLM. Freshness250ms still not passed.1 thread remains selectable for voice priority."
+    },
+    "navigation": {
+      "scope": "Fresh1000 matched scenes, same generator as prior pilot; static metric-map A* detours only, dynamic scenes unchanged. Exact geometry, no physical safety claim. No weights tuned. All mandatory waypoints preserved.",
+      "summary": {
+        "rl_mpc_base": {
+          "all": {
+            "n": 1000,
+            "success": 964,
+            "collision": 0,
+            "timeout": 36
+          },
+          "single_static": {
+            "n": 400,
+            "success": 400,
+            "collision": 0,
+            "timeout": 0
+          },
+          "multi_static_three_circles": {
+            "n": 400,
+            "success": 364,
+            "collision": 0,
+            "timeout": 36
+          },
+          "dynamic_crossing": {
+            "n": 200,
+            "success": 200,
+            "collision": 0,
+            "timeout": 0
+          }
+        },
+        "rl_mpc_planned": {
+          "all": {
+            "n": 1000,
+            "success": 994,
+            "collision": 0,
+            "timeout": 6
+          },
+          "single_static": {
+            "n": 400,
+            "success": 400,
+            "collision": 0,
+            "timeout": 0
+          },
+          "multi_static_three_circles": {
+            "n": 400,
+            "success": 394,
+            "collision": 0,
+            "timeout": 6
+          },
+          "dynamic_crossing": {
+            "n": 200,
+            "success": 200,
+            "collision": 0,
+            "timeout": 0
+          }
+        },
+        "mpc_base": {
+          "all": {
+            "n": 1000,
+            "success": 965,
+            "collision": 0,
+            "timeout": 35
+          },
+          "single_static": {
+            "n": 400,
+            "success": 400,
+            "collision": 0,
+            "timeout": 0
+          },
+          "multi_static_three_circles": {
+            "n": 400,
+            "success": 365,
+            "collision": 0,
+            "timeout": 35
+          },
+          "dynamic_crossing": {
+            "n": 200,
+            "success": 200,
+            "collision": 0,
+            "timeout": 0
+          }
+        },
+        "mpc_planned": {
+          "all": {
+            "n": 1000,
+            "success": 997,
+            "collision": 0,
+            "timeout": 3
+          },
+          "single_static": {
+            "n": 400,
+            "success": 400,
+            "collision": 0,
+            "timeout": 0
+          },
+          "multi_static_three_circles": {
+            "n": 400,
+            "success": 397,
+            "collision": 0,
+            "timeout": 3
+          },
+          "dynamic_crossing": {
+            "n": 200,
+            "success": 200,
+            "collision": 0,
+            "timeout": 0
+          }
+        }
+      },
+      "paired": {
+        "rl_mpc": {
+          "success_difference": 0.03,
+          "bootstrap95": [
+            0.019,
+            0.041
+          ],
+          "fixed": 32,
+          "regressed": 2
+        },
+        "mpc": {
+          "success_difference": 0.032,
+          "bootstrap95": [
+            0.021,
+            0.043
+          ],
+          "fixed": 33,
+          "regressed": 1
+        }
+      }
+    },
+    "approach_only": {
+      "status": "target_reached_no_arm",
+      "history": [
+        "search",
+        "approach",
+        "verify_target",
+        "complete"
+      ],
+      "pi_numerical_ticks": 111,
+      "minimum_numerical_clearance_m": 0.08319784698943972,
+      "language_request": {
+        "text": "Please find the blue ball.",
+        "action": {
+          "skill": "find_object",
+          "args": {
+            "object": "ball",
+            "color": "blue"
+          }
+        },
+        "input_scope": "Text input, no ASR evaluation"
+      },
+      "manipulation_performed": false,
+      "physical_verified": false,
+      "target_source": "Fixed numerical scene oracle; live2D CV is not converted into trusted world_xyz.",
+      "scope": "Text find-object command through actual language planner/Rust; static-map detours, numerical RL/MPC, settled base and fresh matching target verification. No live ASR evaluation, metric camera grounding or physical driving."
+    },
+    "final_pi_pipeline_smoke": {
+      "requests": 16,
+      "server_text_p95_s": 1.847734118999938,
+      "full_reply_p95_s": 2.405961430250045,
+      "cv_delivered_results_hz": 4.753045395283745,
+      "all_transcripts_match_standalone": true,
+      "expected_owner_actions_match": true,
+      "scope": "One16-request integration smoke, not an independent accuracy or replicated performance estimate."
+    },
+    "verification": {
+      "python_checks_passed": 92,
+      "unchanged_checkpoint_hashes": 5,
+      "original_user_gold_unchanged": true,
+      "fresh_navigation_outcomes": 4000,
+      "paired_scenes": 1000,
+      "controlled_pi_camera_sessions": 6,
+      "controlled_pi_camera_requests": 96,
+      "final_staged_pipeline_requests": 16,
+      "installed_pc_pi_matching_commands": 25,
+      "installed_source_hashes": 10,
+      "no_motor_or_servo_commands": true,
+      "scope": "No model training or schema expansion. Local tests retained and ignored. Staged startup initially failed for a missing tokenizer link before requests; original failure retained. Sources and assets then verified before installation."
+    },
+    "pi_installation": {
+      "backup": "/home/pi/nimo/runs/improvements_20261214_backup",
+      "files": {
+        "brain/inference/command_input.py": "e2b59dabfc75089b25e9894119174b4775ced9b736e590909a9198dcec43e217",
+        "brain/inference/navigation.py": "058ec099aacbee2cb52bf7d3fc04e33aefd37f5fe9fe04146bfb9fa872c1bf1d",
+        "brain/inference/rust_skills.py": "df778ba2c67c90fbd44e9ece1a1e88d2818710b333a6d0273a32da229a04b489",
+        "ear/ssh_audio.py": "db0257140b7362987263470be88165c5e3a8739d9266532ac904a3250402b5c3",
+        "eye/service.py": "91c9120d89e75fa28a59be8177c2c66c081ac43c3fb270b69db85723a3821f3d",
+        "navigation/tasks.py": "4ad3f8d2966b83e70613da338c740c11b8d27d638a2a038ef48e66401d84d3c2",
+        "navigation/arm.py": "8dd005abe96164bc2c386b660706f411c95cfcfa86bf49de3541f7a9edac6b57",
+        "navigation/route_planner.py": "ecfbfa6f945a48d278199e409eb438fb1e30d10a0fb3667b939d336644d2be18",
+        "navigation/fetch.py": "cc40256eaa02ed757399145f6cbdfd774d435d9f94cbeffe9bf66c6b82cfa328",
+        "navigation/fetch_demo.py": "f4b0daf881a3aba46ea691ec13b6952954697f7426f062f6c2e3441ed00bf483"
+      },
+      "new_files": [
+        "navigation/arm.py",
+        "navigation/route_planner.py",
+        "navigation/fetch.py",
+        "navigation/fetch_demo.py"
+      ],
+      "motor_commands_sent": 0,
+      "model_assets_modified": false,
+      "services_restarted": false
+    },
+    "remaining_limits": [
+      "A new human language holdout is required after parser development.",
+      "Camera result age remains above250ms;2 CV threads increase host CPU and voice latency. Use --cv-threads1 for voice priority.",
+      "Known static metric map is required for A*; moving obstacles retain local MPC behavior. Sensor TTL, footprint and motor limits are unchanged.",
+      "No demonstrated RL benefit over MPC. Global detours are the measured improvement.",
+      "Approach-only mission is verified numerically, not with physical sensor-to-world grounding or robot actuation. Arm hardware remains uncalibrated."
+    ]
   }
 }

@@ -42,98 +42,76 @@ the command. CV continues at 640px; new 960px passes wait until voice processing
 has been idle for one second. By default, the client only plans motion and does
 not connect to a motor backend.
 
-## Status and measurements
+## Latest improvements and measurements
 
-Results from **December 12, 2026**, on a Pi 5 with 16GB RAM, using 92 requests
-with prerecorded WAV files over SSH. Microphone recording time is excluded.
+The December 14 update keeps the selected model weights and action schema.
+The updated audio, vision, waypoint, and no-arm mission sources are installed
+on the Pi. Older files were retained for rollback; no motor or servo commands
+were issued during verification.
 
-| Metric | Result |
-| --- | ---: |
-| Transcript latency — median / p95 / maximum | 1.51s / 2.51s / 2.73s |
-| Full response including SLM — p95 / maximum | 3.37s / 3.68s |
-| CV inference throughput | 3.94 inferences/s |
-| Combined process PSS in one end-of-run snapshot | approximately 900MiB |
-| Swap in that snapshot | 0 |
-| Session startup, including models and camera | approximately 15s, once per session |
-
-All 92 transcripts matched their standalone outputs. This demonstrates
-stability under the tested load, **not 100% recognition accuracy** or superiority
-over Whisper Small across general conversation. The PSS figure is a snapshot,
-not a measured memory peak.
-
-Current limitations:
-
-- Camera observation age is approximately **465ms at p95**, exceeding the
-  project's 250ms freshness limit.
-- Concurrent Ear + SLM + CV + RL/MPC operation while driving has not been measured.
-- The fetch prototype uses an oracle object pose from the simulated scene.
-  Grasp/place acknowledgements are mocked only when explicitly enabled; the
-  default demo waits for a verified arm backend.
-- The physical arm's DOF, dimensions, and limits remain unconfirmed. This
-  development has not executed servo commands, verified physical grasps, or
-  trained an arm RL policy.
-
-The latest measured runtime and simulation summaries are published in
-[results/latest.json](results/latest.json). Historical reports and local test
-files are excluded from Git.
-
-## Paper experiment pilot — December 14, 2026
-
-Three experiment groups used frozen production code and checkpoints, without
-training, parser changes, or checkpoint selection from the evaluation results.
-The aggregate counts, intervals, per-session measurements, and model identities
-are in [results/latest.json](results/latest.json), under `paper_experiments`.
-
-| Experiment | Scope | Result |
+| Area | Measured change | Scope |
 | --- | --- | --- |
-| Language | 25 user-supplied commands; 20 eligible after corpus/schema audit | SLM 18/20; SLM + Decision 18/20; deployed guards 13/20 |
-| Navigation | 1,000 matched simulated scenes per configuration | RL 78.3%; MPC 96.2%; RL + MPC 96.3% success |
-| Resources | Actual Pi 5, live camera, synthetic RL/MPC load; 4 profiles × 3 sessions | Early-text profile: server transcript p95 1.50s; full reply p95 2.08s |
+| Audio parser and guards | 13/20 → 20/20 eligible commands; 22/25 overall | Repair check on the consumed user set, **not fresh holdout accuracy** |
+| Live camera | Approximately 4.2 → 4.8 delivered detections/s | Pi 5, 1 → 2 detector threads; unchanged mixed-INT8 model and 640/960 inputs |
+| Static-map navigation | RL+MPC: 96.4% → 99.4%; MPC: 96.5% → 99.7% | A* detours; 1,000 fresh matched simulated scenes per configuration |
+| No-arm mission | Search → approach → stop → verify target → complete | Real SLM/Rust and numerical RL/MPC on Pi; oracle target position |
 
-**Language:** the original labels and all failures were retained. Commands 11
-and 12 overlap existing local corpora; 03, 04, and 13 require unsupported lateral
-movement, 40cm, or the bottle class. Eligible strict accuracy has wide command
-bootstrap intervals: SLM and SLM + Decision 75–100%, deployed guards 45–85%.
-Including all supplied commands, capability-adjusted scores are 40/50 for each
-neural arm across paired arm states and 15/25 for deployed guards with the arm
-unavailable. Paired states are not independent commands. The existing parser
-component scores 2/20 on eligible arm-unavailable commands; it is a component
-ablation, not a complete engineered rule baseline.
+The parser now recognizes additional bounded motion paraphrases, clockwise
+turns, and quarter turns. Stop/stay commands have a direct path. Metric neural
+predictions must still match the parsed direction and value; motion confirmation
+is unchanged. Unsupported lateral movement, 40cm, and bottle requests are
+explicitly rejected. The 25 supplied commands have already been used for error
+analysis; a new human holdout is required to measure generalization. Selected
+SLM and Decision weights are unchanged; these repairs do not establish a neural
+accuracy gain or a benefit from Decision.
 
-Decision changed none of the 40 eligible paired-state predictions. Raw neural
-outputs incorrectly move backward for both unsupported lateral commands;
-deployed guards reject them. Guards also reject valid paraphrases, reducing
-strict accuracy. The white bottle is incorrectly interpreted as a white ball.
-The supplied commands now constitute a consumed evaluation set; future parser
-development needs a fresh holdout for an unbiased follow-up score.
+Camera measurements use three sessions per thread setting, 16 prerecorded
+short clips per session, live ROS RGB, and a concurrent synthetic RL/MPC load.
+The controller has no motor interface. Two detector threads improve vision at
+an audio/CPU cost:
 
-**Navigation:** each configuration receives 400 single-static, 400 three-static,
-and 200 crossing-obstacle scenes with the same two mandatory waypoints. RL has
-202 collisions and 15 timeouts; MPC has 0 and 38; RL + MPC has 0 and 37.
-RL + MPC improves success over MPC by only 0.1 percentage point, with paired
-bootstrap 95% interval −0.4 to +0.6. This does **not establish an RL benefit over
-MPC**. These simulations use exact state and metric obstacle geometry.
+| Metric | 1 CV thread | 2 CV threads, current default |
+| --- | ---: | ---: |
+| Server transcript release p95 | 1.50s | 1.84s |
+| Full reply p95 | 2.05s | 2.48s |
+| Delivered detection results/s, across sessions | 4.15–4.26 | 4.78–4.84 |
+| Camera result age p95, across sessions | 381–427ms | 348–355ms |
+| Mean whole-host CPU, across sessions | 73–75% | 85–86% |
 
-**Resources:** 16 prerecorded clips of 2.4–5.825s were reused across 12 sessions,
-giving 192 requests. The numerical controller uses synthetic feedback and no
-motor interface. With preload, gated CV, and early text, delivered detections
-range from 4.31 to 4.39 results/s; peak sampled summed PSS for Ear/SLM, CV, and
-control is 1,121MiB, with zero swap. All transcripts match standalone outputs;
-this measures stability, not ASR accuracy. The 723 timed controller ticks in
-that profile stay below 100ms compute time, excluding sensor and motor IO.
-Camera result age p95 remains 380–403ms, exceeding the 250ms target.
+Sampled summed PSS for Ear/SLM, CV, and control stays around 1.1GiB, with zero
+swap. All transcripts match standalone outputs; this measures stability, not
+ASR accuracy. Two threads produced four controller compute times over 100ms,
+none over 250ms; sensor IO and motor transmission are excluded. Camera age
+**still exceeds the 250ms target**. Smaller detector inputs were rejected after
+losing recall on the existing development smoke data. Use `--cv-threads 1` on
+the laptop client or Pi server to prioritize voice.
 
-Timing starts with a WAV already resident on the Pi and ends at server text
-release or full reply; microphone capture, endpoint detection, upload, and SSH
-delivery are excluded. Startup and cold-first requests are reported separately.
-Three sessions per profile provide limited evidence; these short clips do not
-establish long-conversation latency or accuracy. This workload differs from the
-December 12 measurements above. Physical concurrent driving, sensor freshness,
-and real grasp/delivery remain unverified.
+Latency starts with a WAV already resident on the Pi. It excludes recording,
+endpoint detection, upload, and SSH delivery. Clips are 2.4–5.825s, reused across
+sessions; they do not establish long-conversation performance. A separate final
+16-request integrated smoke and post-installation command/mission checks also
+passed on the Pi.
 
-Raw predictions, scene lists, experiment runners, plots, logs, and detailed
-reports remain local and ignored. The public aggregate alone is insufficient
-to reproduce the experiments; a paper would need a separate artifact package.
+The navigation comparison uses 400 single-static, 400 three-static-circle,
+and 200 crossing scenes, exact metric state, unchanged limits, and a 30s
+horizon. A* preserves mandatory waypoints and applies only to known static maps;
+dynamic scenes retain the original local controller. RL+MPC timeouts decrease
+from 36 to 6; MPC timeouts from 35 to 3. No collisions were observed in the
+4,000 outcomes. These results support adding detours, **not an RL advantage over
+MPC or safe physical driving**. Planning cannot block the emergency-stop lock
+or extend the sensor freshness limit.
+
+The no-arm mode requires a stationary base and a fresh matching target before
+reporting success. Missing, stale, or moved targets do not complete the mission.
+The demo uses a fixed oracle scene; live bounding boxes are not yet converted
+to calibrated metric world coordinates. Real autonomous approach, grasping,
+and delivery remain unverified. The physical arm's DOF, dimensions, and limits
+remain unconfirmed.
+
+See [results/latest.json](results/latest.json) for current aggregates and the
+separately scoped frozen paper pilot. Local reports, raw predictions, plots,
+logs, and tests remain ignored; the public aggregate alone is insufficient to
+reproduce the experiments.
 
 ## Getting started
 
@@ -190,6 +168,8 @@ the repository root:
 ```powershell
 py -m pip install numpy sounddevice
 py ear/laptop_audio.py --host pi@raspberrypi.local --robot
+# Prioritize voice latency:
+py ear/laptop_audio.py --host pi@raspberrypi.local --robot --cv-threads 1
 ```
 
 Keep the session open and press Enter to record. Models remain loaded between
@@ -242,6 +222,17 @@ By default, the demo reaches the approach position and waits for an arm backend.
 Use `--mock-manipulation` only to exercise the simulated return lifecycle; it
 does not simulate grasp contact or demonstrate successful physical grasping.
 Choose a new report path for each run.
+
+For the no-arm numerical workflow, a text command can pass through the real
+language planner before approaching a target in the fixed oracle scene:
+
+```bash
+PYTHONPATH=brain python -m navigation.fetch_demo --approach-only --command "Please find the blue ball." --report /tmp/approach01.json
+```
+
+This stops, verifies the simulated target, and completes without mocked grasp
+acknowledgements. It does not use live ASR/CV or connect to hardware motors.
+
 
 ## Repository structure
 

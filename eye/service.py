@@ -39,7 +39,7 @@ def camera_source(source):
                 except subprocess.TimeoutExpired:process.kill();process.wait(timeout=3)
 
 
-def run_vision(connection,busy,idle_since,stop,source,weights,report):
+def run_vision(connection,busy,idle_since,stop,source,weights,report,threads):
     """Capture submits latest frames; results drain independently at native timestamps."""
     cap=eye=None;reader=None;failure=[];records=deque(maxlen=4096);frames=0;observations=0;started=None
     try:
@@ -54,7 +54,7 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report):
             ok,frame=cap.read()
             if not ok:raise ValueError('Cannot read CV source')
             # Brief SSH gaps between voice jobs are not an idle high-resolution window.
-            eye=Eye(weights=weights,threads=1,high_allowed=lambda:not busy.is_set() and time.monotonic()-idle_since.value>=1.)
+            eye=Eye(weights=weights,threads=threads,high_allowed=lambda:not busy.is_set() and time.monotonic()-idle_since.value>=1.)
             eye.warmup(frame)
             started=time.monotonic()
             def capture():
@@ -68,7 +68,7 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report):
                 except Exception as error:
                     if not stop.is_set():failure.append(str(error))
             reader=threading.Thread(target=capture,daemon=True);reader.start()
-            connection.send({'ok':True,'event':'cv_ready','weights':str(weights),'low':640,'high':960})
+            connection.send({'ok':True,'event':'cv_ready','weights':str(weights),'low':640,'high':960,'threads':threads})
             while not stop.is_set():
                 if failure:raise RuntimeError(failure[0])
                 with eye.worker.condition:
@@ -89,7 +89,7 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report):
         if cap is not None:cap.release()
         if started is not None:
             data={'module':'nimo.eye.service','source':source,'frames':frames,'elapsed_s':time.monotonic()-started,
-                  'inference_calls':eye.worker.calls,'records':list(records),'observations':observations,
+                  'inference_threads':threads,'inference_calls':eye.worker.calls,'records':list(records),'observations':observations,
                   'records_truncated':max(0,observations-len(records)),'errors':failure,
                   'scope':'Read-only actual measurements; no display predictions, image recording or motion connection.'}
             try:
@@ -99,12 +99,13 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report):
 
 
 class SharedVision:
-    def __init__(self,source,weights,report):
+    def __init__(self,source,weights,report,*,threads=2):
+        if type(threads) is not int or not 1<=threads<=8:raise ValueError('CV threads must be1..8')
         if Path(report).exists():raise ValueError('Preserve existing CV report; choose a new path')
         Path(report).parent.mkdir(parents=True,exist_ok=True)
         context=mp.get_context('spawn');self.busy=context.Event();self.stop=context.Event();self.idle_since=context.Value('d',0.)
         self.connection,child=context.Pipe(duplex=False)
-        self.process=context.Process(target=run_vision,args=(child,self.busy,self.idle_since,self.stop,source,weights,report))
+        self.process=context.Process(target=run_vision,args=(child,self.busy,self.idle_since,self.stop,source,weights,report,threads))
         self.child=child
 
     def start(self):
