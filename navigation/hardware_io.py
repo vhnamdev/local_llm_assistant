@@ -11,6 +11,13 @@ BRIDGE='/home/pi/docker/tmp/nimo_motor_bridge.sock'
 SERVICE='/home/pi/nimo/motion.sock'
 
 
+def validate_motor_peers(publishers,subscribers):
+    if set(publishers)!={'nimo_motor_driver','nimo_motor_bridge'}:
+        raise ValueError(f'Other or missing motor publishers: {sorted(publishers)}')
+    if 'ros_robot_controller' not in subscribers:
+        raise ValueError('Motor board driver missing: ros_robot_controller must receive motor commands')
+
+
 class JsonClient:
     def __init__(self,path,timeout=2.):
         self.socket=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.socket.settimeout(timeout)

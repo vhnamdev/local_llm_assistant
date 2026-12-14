@@ -104,8 +104,10 @@ def main():
                                 elif op=='arm':
                                     reply=snapshot()
                                     if not args.enable_motors or not reply['driver_alive']:raise ValueError('Motor driver not ready')
-                                    names={p.node_name for p in node.get_publishers_info_by_topic('/ros_robot_controller/set_motor')}
-                                    if names!={'nimo_motor_driver','nimo_motor_bridge'}:raise ValueError(f'Other motor publishers: {sorted(names)}')
+                                    from .hardware_io import validate_motor_peers
+                                    validate_motor_peers(
+                                        {p.node_name for p in node.get_publishers_info_by_topic('/ros_robot_controller/set_motor')},
+                                        {p.node_name for p in node.get_subscriptions_info_by_topic('/ros_robot_controller/set_motor')})
                                     stop_pub.publish(Bool(data=False));active=True;lease=time.monotonic();reply={'armed':True}
                                 elif op=='velocity':
                                     from .hardware_io import MotorLease

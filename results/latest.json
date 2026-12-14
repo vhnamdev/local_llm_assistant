@@ -2302,5 +2302,49 @@
       "No demonstrated RL benefit over MPC. Global detours are the measured improvement.",
       "Approach-only mission is verified numerically, not with physical sensor-to-world grounding or robot actuation. Arm hardware remains uncalibrated."
     ]
+  },
+  "hardware_trial": {
+    "date": "2026-12-14",
+    "scope": "Owner-confirmed wheels lifted. Driver-only bounded motor pulses; no navigation acceptance, measured displacement or physical grasp.",
+    "floor_navigation": "blocked_invalid_lidar",
+    "last_scan_counts": {
+      "all": 447,
+      "valid_finite": 0,
+      "clear": 0,
+      "null": 0,
+      "zero": 447
+    },
+    "lidar_driver_restarted_with_original_arguments": true,
+    "native_motor_board_initially_missing": true,
+    "native_board_temporarily_started_for_test": true,
+    "battery_mv": 12648,
+    "first_pulse": {
+      "body_vx_m_s": 0.02,
+      "wall_seconds": 1.0166442790032306,
+      "owner_visual_confirmation": "no_rotation_seen"
+    },
+    "second_pulse": {
+      "body_vx_m_s": 0.04,
+      "wall_seconds": 1.0248037849996763,
+      "observed_nonzero_motor_topic_messages": 51,
+      "owner_visual_confirmation": "all_four_wheels_rotated_then_stopped"
+    },
+    "stop_acknowledged": true,
+    "original_vendor_motor_writers_restored": true,
+    "continuous_motor_service_left_running": false,
+    "missing_board_arm_guard": {
+      "missing_board_correctly_rejected": true,
+      "error": "Motor board driver missing: ros_robot_controller must receive motor commands",
+      "nonzero_commands_sent": 0
+    },
+    "unit_and_confirmation_checks_passed": 7,
+    "sensor_timeout_and_unknown_obstacle_rules_unchanged": true,
+    "native_board_restored_after_test": true,
+    "present_board_arm_guard": {
+      "present_board_arming_passed": true,
+      "stopped": true,
+      "nonzero_commands_sent": 0
+    },
+    "lidar_physical_target_check": "awaiting_owner_placed_cardboard_30_to_50cm"
   }
 }

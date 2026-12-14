@@ -46,8 +46,15 @@ not connect to a motor backend.
 
 The December 14 update keeps the selected model weights and action schema.
 The updated audio, vision, waypoint, and no-arm mission sources are installed
-on the Pi. Older files were retained for rollback; no motor or servo commands
-were issued during verification.
+on the Pi. Older files were retained for rollback; the software/performance
+verification issued no motor or servo commands.
+
+A subsequent owner-supervised test with lifted wheels confirmed all four wheels
+rotated and stopped during a bounded pulse. It exposed a missing native board
+node, which is now restored; arming also checks for the board's motor subscriber.
+This verifies limited actuator operation, not ground navigation. The LiDAR still
+returns invalid distances, so on-floor voice motion remains blocked. The NIMO
+motion service is not left running after these tests.
 
 | Area | Measured change | Scope |
 | --- | --- | --- |
