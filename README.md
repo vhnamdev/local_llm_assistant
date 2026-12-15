@@ -69,6 +69,24 @@ p95 678 ms still exceeds 250 ms. No driving or odometry accuracy result is claim
 Busy polling was not confirmed; bridge/driver code and motion guards are unchanged.
 Local evidence and rollback: `deployment/runs/2026-12-15/phase0/REPORT.md`.
 
+### Full available compute load (December 15)
+
+Stationary Pi measurement with continuous recorded voice, live camera/MJPEG,
+actual frozen RL/MPC at a 10 Hz target with 72 synthetic obstacles, and existing
+ROS/sensor/motor services:
+
+| CV threads | Mean whole-host CPU | Peak sampled CPU | Numeric control rate |
+| --- | ---: | ---: | ---: |
+| 1 | 91.3% | 98.3% | 9.89 Hz |
+| 2 | 92.0% | 97.1% | 9.95 Hz |
+
+Each configuration processes 16 WAVs over 27–28 seconds, after warmup.
+No control compute exceeds 250 ms; some exceed the 100 ms period. Camera
+remains about 2.5 Hz, with source-age p95 664–695 ms. Tracked AI/control PSS peaks
+at 1.06–1.08 GiB, with zero swap. Numeric feedback and commands stay inside the
+benchmark; no real movement, calibrated arm or end-to-end hardware acceptance.
+Local raw results and limits: `deployment/runs/2026-12-15/full_load/REPORT.md`.
+
 ## Latest improvements and measurements
 
 The December 14 update keeps the selected model weights and action schema.
