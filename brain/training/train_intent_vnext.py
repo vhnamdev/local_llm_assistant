@@ -170,10 +170,10 @@ def main():
         stats,_=assess(model,val,codec,merges,specials,device,a.batch_size)
         key=research_rank(stats)
         if key>best_key:best_key=key;best_epoch=epoch;save(a.out/'best.pt',checkpoint(epoch,stats))
+        save(a.out/'last.pt',checkpoint(epoch,stats))
         row={'epoch':epoch,'loss':sum(losses)/len(losses),'elapsed_s':time.monotonic()-started,'best_epoch':best_epoch,'stats':stats}
         with (a.out/'epochs.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
         print(json.dumps({'event':'epoch',**row}),flush=True)
-    save(a.out/'last.pt',checkpoint(a.epochs,stats))
     best=torch.load(a.out/'best.pt',map_location='cpu',weights_only=True);model.load_state_dict(best['model'])
     if a.adapter:
         original=torch.load(a.init,map_location='cpu',weights_only=True)

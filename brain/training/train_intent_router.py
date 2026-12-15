@@ -77,6 +77,9 @@ def main():
               'selection':'Research: >=80% new-task recall, then minimum false-action+missed-stop and mean macro/exact. Not a production acceptance gate.','owner20':'excluded, regression only','sampling_mass':masses,'distillation':'Frozen old Decision; conditional legacy logits KL temperature2 weight4; legacy rows only','arguments':vars(a)|{'data':str(a.data),'out':str(a.out),'init':str(a.init) if a.init else None},
               'source_sha256':{str(x.relative_to(ROOT)):digest(x) for x in (Path(__file__),ROOT/'decision/intent_router.py',ROOT/'decision/nimo_v5_model.py')}}
     (a.out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    def checkpoint(epoch,stats):
+        return {'contract':CONTRACT,'model':model.state_dict(),'skills':list(SKILLS),'categories':list(CATEGORIES),
+                'feature_version':FEATURE_VERSION,'epoch':epoch,'validation':stats,'manifest':manifest}
     best=(False,-float('inf'),0);best_epoch=0
     for epoch in range(a.epochs+1):
         started=time.monotonic();losses=[]
@@ -89,6 +92,7 @@ def main():
                 if legacy.any():
                     with torch.no_grad():old,_=teacher(ids,lengths)
                     loss=loss+4*legacy_distillation(intent,old,legacy)
+                if not torch.isfinite(loss):raise RuntimeError('Nonfinite Decision loss')
                 loss.backward();torch.nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step();losses.append(float(loss.detach()))
         stats=metrics(model,val,device)
         positive=[stats['per_skill'][s] for s in ('approach_object','query_visible')]
@@ -96,8 +100,8 @@ def main():
         key=(coverage>=.8,-(stats['false_action_on_reject']+stats['missed_stop']),(stats['macro']+stats['exact_rate'])/2)
         if key>best:
             best=key;best_epoch=epoch
-            save(a.out/'best.pt',{'contract':CONTRACT,'model':model.state_dict(),'skills':list(SKILLS),'categories':list(CATEGORIES),
-                                 'feature_version':FEATURE_VERSION,'epoch':epoch,'validation':stats,'manifest':manifest})
+            save(a.out/'best.pt',checkpoint(epoch,stats))
+        save(a.out/'last.pt',checkpoint(epoch,stats))
         row={'epoch':epoch,'best_epoch':best_epoch,'loss':sum(losses)/len(losses) if losses else None,'stats':stats,'elapsed_s':time.monotonic()-started}
         with (a.out/'epochs.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
         print(json.dumps(row),flush=True)

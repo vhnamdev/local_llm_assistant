@@ -385,6 +385,19 @@ Decision hash and refuses a missing/mismatched Decision. Tagged inputs use the
 same formatter during data preparation and inference. Tagged candidates still fail safety and legacy
 acceptance, so they remain PC previews.
 
+For a long campaign:
+
+```bash
+PYTHONPATH=brain:. python -m training.run_tagged_campaign --epochs 500 --out deployment/runs/2026-12-15/slm_vnext/epoch500_20261215
+```
+
+It runs Decision, regenerates tags, runs SLM, then scores regression.
+Each model receives 500 epochs at 512 steps per epoch. Live progress is in
+`status.json`, with a final `REPORT.md`; stage failures stop the chain. Trainers
+keep rolling `last.pt` and validation-selected `best.pt`, without one file per
+epoch. The campaign checks source files have not changed before each stage and
+never promotes weights to the robot.
+
 Targeted continuation data can be prepared with
 `data.generators.expand_intent_hard_cases`. Both training entry points accept
 `--init` to continue compatible checkpoint weights with a fresh optimizer;
