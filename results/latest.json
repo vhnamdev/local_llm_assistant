@@ -2458,6 +2458,33 @@
       "last_age_s": 0.17091632730370065,
       "front_distance_measured": false,
       "motor_commands_sent": false
+    },
+    "ms200k_control_diagnosis": {
+      "date": "2026-12-15",
+      "model_owner_confirmed": "MS200k",
+      "connector_wires_owner_reported": 4,
+      "get_mode_and_speed_acknowledged": false,
+      "standby_acknowledged": false,
+      "ranging_acknowledged": false,
+      "stream_stopped_after_standby": false,
+      "bytes_received_in_late_standby_window": 14176,
+      "crc_valid_frames": 2033,
+      "crc_failures": 0,
+      "distance_points": 24396,
+      "valid_distance_points": 0,
+      "all_distances_zero": true,
+      "all_intensities": 8,
+      "mode_query_result": null,
+      "restored_ranging_mode_was_requested_not_confirmed": true,
+      "original_ros_driver_restored": true,
+      "chassis_motion_commands": 0,
+      "nimo_motion_socket_absent_after_test": true,
+      "supply_voltage_at_lidar_measured": false,
+      "rx_continuity_verified": false,
+      "owner_has_multimeter": false,
+      "root_cause": "unconfirmed",
+      "repair_success": false,
+      "next_step": "Inspect connector and USB-UART wiring photos; verify supply and RX path using qualified bench measurements if needed."
     }
   }
 }

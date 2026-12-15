@@ -193,9 +193,13 @@ service is required.
 
 ### Supervised real-drive session
 
-**Currently blocked:** the MS200 sends all-zero ranges, including with a nearby
-test target after a power cycle. The installed motion launcher correctly
-refuses readiness. Restore reliable LiDAR and odometry before a ground trial.
+**Currently blocked:** the owner-confirmed MS200k sends all-zero ranges, including
+with a nearby target after a power cycle. Documented mode queries and a temporary
+standby/ranging attempt received no control replies; the scan stream did not stop.
+All 24,396 captured distances remained zero in 2,033 CRC-valid frames. The original
+ROS driver is restored. Supply voltage and RX continuity remain unverified; the
+root cause is unconfirmed. The motion launcher refuses readiness. Restore reliable
+LiDAR and odometry before a ground trial.
 Lifted-wheel rotation is verified; ground navigation is not.
 
 Once sensing is restored, start the installed service in a separate laptop
