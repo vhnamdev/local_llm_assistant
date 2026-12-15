@@ -42,6 +42,33 @@ the command. CV continues at 640px; new 960px passes wait until voice processing
 has been idle for one second. By default, the client only plans motion and does
 not connect to a motor backend.
 
+## Current prerequisite work (December 15)
+
+The owner has repaired/replaced LiDAR; a stationary recheck finds at least 98.2%
+valid scan points. Tape-measured odometry is still pending, so pointing turns,
+physical approach and retrieval are not accepted. The owner has deferred ground
+trials. Arm geometry and calibration remain unknown.
+
+The resident voice session now serves its own annotated camera frames at
+`127.0.0.1:8090`. `eye_view live` reuses the session's detector; a second camera
+session or clip capture is refused while the camera is owned. CV has lower CPU
+priority than control/sensors and continues during speech. From the laptop:
+
+```bash
+ssh -N -L 8090:127.0.0.1:8090 pi@raspberrypi.local
+```
+
+Start the usual `ear/laptop_audio.py --robot --cv-threads 1` session in another
+terminal, then open `http://localhost:8090`. No separate detector is needed.
+Frames show actual classes, boxes, confidence and age at publication. A frozen
+image is stale; this view does not supply calibrated distance.
+
+67 PC checks and an installed stationary camera/prerecorded-audio smoke pass.
+Detection delivers 2.97 Hz, including 24 observations during voice; camera age
+p95 678 ms still exceeds 250 ms. No driving or odometry accuracy result is claimed.
+Busy polling was not confirmed; bridge/driver code and motion guards are unchanged.
+Local evidence and rollback: `deployment/runs/2026-12-15/phase0/REPORT.md`.
+
 ## Latest improvements and measurements
 
 The December 14 update keeps the selected model weights and action schema.
@@ -52,9 +79,9 @@ verification issued no motor or servo commands.
 A subsequent owner-supervised test with lifted wheels confirmed all four wheels
 rotated and stopped during a bounded pulse. It exposed a missing native board
 node, which is now restored; arming also checks for the board's motor subscriber.
-This verifies limited actuator operation, not ground navigation. The LiDAR still
-returns invalid distances, so on-floor voice motion remains blocked. The NIMO
-motion service is not left running after these tests.
+This verifies limited actuator operation, not ground navigation. The LiDAR fault
+recorded then is superseded by the December15 recheck above; odometry ground
+truth and physical navigation acceptance are still pending.
 
 | Area | Measured change | Scope |
 | --- | --- | --- |
@@ -193,20 +220,16 @@ service is required.
 
 ### Supervised real-drive session
 
-**Currently blocked:** the owner-confirmed MS200k sends all-zero ranges, including
-with a nearby target after a power cycle. Documented mode queries and a temporary
-standby/ranging attempt received no control replies; the scan stream did not stop.
-All 24,396 captured distances remained zero in 2,033 CRC-valid frames. The original
-ROS driver is restored. Supply voltage and RX continuity remain unverified; the
-root cause is unconfirmed. The motion launcher refuses readiness. Restore reliable
-LiDAR and odometry before a ground trial.
-Lifted-wheel rotation is verified; ground navigation is not.
+**Ground trials deferred by the owner:** LiDAR now returns valid measurements,
+but20/50cm tape trials and a measured90deg turn are still needed to diagnose
+RF2O versus wheel motion. Do not advance to pointing turns or autonomous
+approach before owner confirmation of the measured error.
 
-Once sensing is restored, start the installed service in a separate laptop
-terminal and keep it open:
+When the owner is ready for supervised measurement, start the installed service
+in a separate laptop terminal and keep it open:
 
 ```bash
-ssh pi@raspberrypi.local '~/nimo/motion'
+ssh pi@raspberrypi.local '~/nimo/motion --lidar-yaw-deg 180 --unknown-ray-m 1.5'
 ```
 
 It requires the native motor-board driver and three distinct consecutive valid
