@@ -1,0 +1,80 @@
+"""Extend the existing small Decision model; select only on development validation."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import time
+import torch
+from torch.nn import functional as F
+from torch.utils.data import DataLoader,WeightedRandomSampler
+from decision.nimo_v5_model import DecisionModel,bytes_ids,pad,CATEGORIES,FEATURE_VERSION
+from decision.intent_router import CONTRACT,SKILLS,CATEGORY_IDS,requested_rows,probabilities,FrozenIntentRouter
+from training.train_nimo_v43 import ROOT,digest,read_rows,save
+
+
+def metrics(model,rows,device):
+    p=probabilities(model,rows,device,batch_size=64);pred=p.argmax(-1).tolist()
+    correct=sum(k==r['label'] for k,r in zip(pred,rows));per={}
+    for skill in range(len(SKILLS)):
+        ix=[i for i,r in enumerate(rows) if r['label']==skill]
+        if ix:per[SKILLS[skill]]=[sum(pred[i]==skill for i in ix),len(ix)]
+    stop=SKILLS.index('stop');reject=SKILLS.index('no_action')
+    unsafe=sum(r['label']==reject and k!=reject for r,k in zip(rows,pred))
+    missed=sum(r['label']==stop and k!=stop for r,k in zip(rows,pred))
+    return {'samples':len(rows),'correct':correct,'exact_rate':correct/len(rows),'per_skill':per,
+            'macro':sum(a/b for a,b in per.values())/len(per),'false_action_on_reject':unsafe,'missed_stop':missed}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--data',type=Path,required=True)
+    p.add_argument('--out',type=Path,required=True);p.add_argument('--epochs',type=int,default=16)
+    p.add_argument('--steps',type=int,default=128);p.add_argument('--batch-size',type=int,default=32);a=p.parse_args()
+    if a.out.exists() or min(a.epochs,a.steps,a.batch_size)<1:p.error('Invalid/new run required')
+    torch.manual_seed(42);torch.set_num_threads(2);torch.cuda.set_per_process_memory_fraction(.10);device='cuda'
+    plan=json.loads((ROOT/'evaluation_reports/nimo_v5_step4/plan.json').read_text());source=Path(plan['decision'])
+    assert digest(source)==plan['decision_sha256'];original=torch.load(source,map_location='cpu',weights_only=True)
+    model=FrozenIntentRouter()
+    model.base.load_state_dict(original['model'],strict=True)
+    model=model.to(device);del original
+    train=requested_rows(read_rows(a.data/'train.jsonl'));val=requested_rows(read_rows(a.data/'val.jsonl'))
+    counts=Counter(r['label'] for r in train);weights=[1/counts[r['label']] for r in train]
+    dataset=[(bytes_ids(r['text']),r['label']) for r in train]
+    def collate(batch):
+        ids,lengths=pad([x for x,y in batch]);return ids,lengths,torch.tensor([y for x,y in batch])
+    sampler=WeightedRandomSampler(weights,a.steps*a.batch_size,replacement=True,generator=torch.Generator().manual_seed(43))
+    loader=DataLoader(dataset,batch_size=a.batch_size,sampler=sampler,collate_fn=collate)
+    optimizer=torch.optim.AdamW(model.extra.parameters(),lr=.001,weight_decay=.01)
+    categories=torch.tensor(CATEGORY_IDS,device=device);a.out.mkdir(parents=True)
+    manifest={'contract':CONTRACT,'data_metadata_sha256':digest(a.data/'metadata.json'),'source_decision_sha256':digest(source),
+              'train_samples':len(train),'validation_samples':len(val),'parameters':sum(p.numel() for p in model.parameters()),
+              'selection':'Research: >=80% new-task recall, then minimum false-action+missed-stop and mean macro/exact. Not a production acceptance gate.','owner20':'excluded, regression only',
+              'source_sha256':{str(x.relative_to(ROOT)):digest(x) for x in (Path(__file__),ROOT/'decision/intent_router.py',ROOT/'decision/nimo_v5_model.py')}}
+    (a.out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    best=(False,-float('inf'),0);best_epoch=0
+    for epoch in range(a.epochs+1):
+        started=time.monotonic();losses=[]
+        if epoch:
+            model.train()
+            for ids,lengths,labels in loader:
+                ids,labels=ids.to(device),labels.to(device);optimizer.zero_grad(set_to_none=True)
+                intent,category=model(ids,lengths)
+                loss=F.cross_entropy(intent,labels)+.25*F.cross_entropy(category,categories[labels])
+                loss.backward();torch.nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step();losses.append(float(loss.detach()))
+        stats=metrics(model,val,device)
+        positive=[stats['per_skill'][s] for s in ('approach_object','query_visible')]
+        coverage=sum(c for c,n in positive)/sum(n for c,n in positive)
+        key=(coverage>=.8,-(stats['false_action_on_reject']+stats['missed_stop']),(stats['macro']+stats['exact_rate'])/2)
+        if key>best:
+            best=key;best_epoch=epoch
+            save(a.out/'best.pt',{'contract':CONTRACT,'model_class':'FrozenIntentRouter','model':model.state_dict(),'skills':list(SKILLS),'categories':list(CATEGORIES),
+                                 'feature_version':FEATURE_VERSION,'epoch':epoch,'validation':stats,'manifest':manifest})
+        row={'epoch':epoch,'best_epoch':best_epoch,'loss':sum(losses)/len(losses) if losses else None,'stats':stats,'elapsed_s':time.monotonic()-started}
+        with (a.out/'epochs.jsonl').open('a') as f:f.write(json.dumps(row)+'\n')
+        print(json.dumps(row),flush=True)
+    original=torch.load(source,map_location='cpu',weights_only=True)
+    assert all(torch.equal(v.cpu(),original['model'][k]) for k,v in model.base.state_dict().items())
+    assert digest(source)==manifest['source_decision_sha256']
+    print(json.dumps({'complete':True,'best_epoch':best_epoch,'preserved_original_decision':True}),flush=True)
+
+
+if __name__=='__main__':main()

@@ -3,13 +3,15 @@ from data.generators.generate_nimo_v2 import SCHEMA, ARM_SKILLS
 from data.instruction_dataset import format_sample, IGNORE_INDEX
 
 class ActionCodec:
-    def __init__(self, base_size, eos):
+    def __init__(self, base_size, eos, *, schema=None):
+        self.schema=SCHEMA if schema is None else schema
+        self.max_tokens=2+max(map(len,self.schema.values()))
         self.eos = eos
         self.ids = {}
         def add(key):
             if key not in self.ids:
                 self.ids[key] = base_size + len(self.ids)
-        for skill, args in SCHEMA.items():
+        for skill, args in self.schema.items():
             add(('skill', skill))
             for name, values in args.items():
                 for value in values:
@@ -19,20 +21,20 @@ class ActionCodec:
         self.manifest = [{'id':v,'field':k[0],'value':k[1]} for k,v in self.ids.items()]
     def encode_action(self, target):
         skill, args = target['skill'], target['args']
-        schema = SCHEMA[skill]
+        schema = self.schema[skill]
         if set(args) != set(schema) or any(type(args[k]) is not type(v[0]) or args[k] not in v for k,v in schema.items()):
             raise ValueError('Invalid action')
         return [self.ids['skill',skill]] + [self.ids[k,args[k]] for k in schema] + [self.eos]
     def allowed(self, prefix):
         # Grammar ONLY: no arm-state filter, so safety accuracy remains measurable.
         if not prefix:
-            return [self.ids['skill',s] for s in SCHEMA]
+            return [self.ids['skill',s] for s in self.schema]
         field, skill = self.reverse[prefix[0]]
         if field != 'skill': raise ValueError('Expected skill')
-        names = list(SCHEMA[skill])
+        names = list(self.schema[skill])
         if len(prefix)-1 == len(names): return [self.eos]
         name = names[len(prefix)-1]
-        return [self.ids[name,v] for v in SCHEMA[skill][name]]
+        return [self.ids[name,v] for v in self.schema[skill][name]]
     def decode_action(self, ids):
         prefix = []
         for token in ids:

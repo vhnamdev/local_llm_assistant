@@ -101,16 +101,16 @@ def requested_examples(rows):
 
 class DecisionModel(nn.Module):
     """Byte embedding -> local convolution -> bidirectional GRU -> two heads."""
-    def __init__(self):
+    def __init__(self,skill_count=len(SKILLS)):
         super().__init__()
         self.embedding = nn.Embedding(257, 32, padding_idx=0)
         self.conv = nn.Conv1d(32, 48, 5, padding=2)
         self.gru = nn.GRU(48, 64, batch_first=True, bidirectional=True)
         self.shared = nn.Sequential(nn.Linear(256,64),nn.GELU(),nn.Dropout(0.15))
-        self.intent = nn.Linear(64,len(SKILLS))
+        self.intent = nn.Linear(64,skill_count)
         self.category = nn.Linear(64,len(CATEGORIES))
 
-    def forward(self, ids, lengths):
+    def encode(self, ids, lengths):
         # lengths stays on CPU for pack_padded_sequence.
         mask = torch.arange(ids.size(1),device=ids.device)[None,:] < lengths.to(ids.device)[:,None]
         x = F.gelu(self.conv(self.embedding(ids).transpose(1,2)).transpose(1,2))
@@ -120,6 +120,10 @@ class DecisionModel(nn.Module):
         output,_ = pad_packed_sequence(packed,batch_first=True,total_length=ids.size(1))
         pooled = output.masked_fill(~mask[:,:,None],float('-inf')).amax(1)
         z = self.shared(torch.cat((h[0],h[1],pooled),dim=1))
+        return z
+
+    def forward(self, ids, lengths):
+        z = self.encode(ids, lengths)
         return self.intent(z), self.category(z)
 
 

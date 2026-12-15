@@ -5,11 +5,15 @@ from data.action_codec_v3 import make_prefix
 from data.generators.generate_nimo_v2 import ARM_SKILLS
 
 @torch.inference_mode()
-def predict(model, rows, codec, merges, specials, encode, device, constrained=True, batch_size=128):
+def predict(model, rows, codec, merges, specials, encode, device, constrained=True, batch_size=128, skill_log_prior=None):
+    skill_ids=codec.allowed([])
+    if skill_log_prior is not None:
+        if tuple(skill_log_prior.shape)!=(len(rows),len(skill_ids)) or not torch.isfinite(skill_log_prior).all():raise ValueError('Invalid skill prior')
+        skill_log_prior=skill_log_prior.to(device)
     groups=defaultdict(list)
     for i,row in enumerate(rows):
         prefix=make_prefix(row,merges,specials,encode)
-        if len(prefix)+4>model.config.context_length: raise ValueError('Context too long')
+        if len(prefix)+codec.max_tokens>model.config.context_length: raise ValueError('Context too long')
         groups[len(prefix)].append((i,prefix))
     result=[None]*len(rows)
     model.eval()
@@ -18,8 +22,11 @@ def predict(model, rows, codec, merges, specials, encode, device, constrained=Tr
             batch=group[start:start+batch_size]
             x=torch.tensor([p for _,p in batch],device=device,dtype=torch.long)
             outputs=[[] for _ in batch]; active=[True]*len(batch)
-            for _ in range(4): # skill + at most two arguments + EOS
+            for step in range(codec.max_tokens):
                 logits=model(x)[:,-1,:].float()
+                if step==0 and skill_log_prior is not None:
+                    ix=torch.tensor([i for i,_ in batch],device=device)
+                    logits[:,skill_ids]+=skill_log_prior[ix]
                 if constrained:
                     chosen=[]
                     # Group rows with the same allowed set to avoid GPU synchronization per row.

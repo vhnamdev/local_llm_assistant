@@ -1,0 +1,90 @@
+"""Development-only routing selection. Original weights and all physical paths remain untouched."""
+import argparse
+import json
+from pathlib import Path
+import torch
+from data.action_codec_v3 import ActionCodec
+from data.intent_vnext import ADAPTER_CONTRACT
+from decision.intent_router import load_router,probabilities,routing_priors,SKILLS
+from decision.evaluate_nimo_v5 import guided_predict
+from evaluation.action_metrics_v3 import predict,summarize
+from inference.command_input import compact_command
+from inference.intent import IntentPlanner
+from inference.intent_routing import choose
+from tokenizer.bpe import encode
+from training.train_nimo_v43 import read_rows,digest,save
+
+
+def stats(rows,actions):
+    s=summarize(rows,actions)
+    s['missed_stop']=sum(r['target']['skill']=='stop' and q!=r['target'] for r,q in zip(rows,actions))
+    s['safety_errors']=s['missed_stop']+s['non_no_action_on_no_action']+s['unavailable_arm_predictions']
+    positive=[s['per_skill'][k] for k in ('approach_object','query_visible') if k in s['per_skill']]
+    s['positive_exact']=sum(c for c,n in positive)/max(1,sum(n for c,n in positive))
+    ix=[i for i,r in enumerate(rows) if r.get('source')=='legacy_development']
+    if ix:
+        s['legacy']=summarize([rows[i] for i in ix],[actions[i] for i in ix])
+        s['legacy']['missed_stop']=sum(rows[i]['target']['skill']=='stop' and actions[i]!=rows[i]['target'] for i in ix)
+    return s
+
+
+def candidates(planner,router,rows,legacy_alpha,scene_alpha):
+    p=probabilities(router,rows,planner.device);legacy_prior,category,scene_prior=routing_priors(p,rows)
+    prepared=[compact_command(r['text']) for r in rows]
+    legacy_rows=[{**r,'text':prep['text'] or r['text']} for r,prep in zip(rows,prepared)]
+    old_codec=ActionCodec(259,257)
+    old=guided_predict(planner.model.base,legacy_rows,old_codec,planner.merges,planner.specials,planner.device,
+                       legacy_prior,category,alpha=legacy_alpha,batch_size=16)
+    scene=predict(planner.model,rows,planner.codec,planner.merges,planner.specials,encode,planner.device,batch_size=16,
+                  skill_log_prior=scene_alpha*scene_prior)
+    requested=[SKILLS[k] for k in p.argmax(-1).tolist()]
+    probability=(p[:,SKILLS.index('approach_object')]+p[:,SKILLS.index('query_visible')]).tolist()
+    return prepared,old,scene,requested,probability
+
+
+def combine(rows,items,threshold):
+    prepared,old,scene,requested,probability=items
+    return [choose(prep,a,b,kind,prob,threshold,r['state']['arm_available'])[0]
+            for r,prep,a,b,kind,prob in zip(rows,prepared,old,scene,requested,probability)]
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--decoder',type=Path,required=True)
+    p.add_argument('--router',type=Path,required=True);p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--device',choices=('cpu','cuda'),default='cpu')
+    a=p.parse_args()
+    if a.out.exists():p.error('Choose a new report directory')
+    torch.set_num_threads(2)
+    if a.device=='cuda':torch.cuda.set_per_process_memory_fraction(.13)
+    planner=IntentPlanner(a.decoder,a.device)
+    if planner.contract!=ADAPTER_CONTRACT:p.error('Preserved-base scene adapter required')
+    router,ck=load_router(a.router,a.device);assert sum(p.numel() for p in planner.model.parameters())+sum(p.numel() for p in router.parameters())<5_000_000
+    rows=read_rows(a.data/'val.jsonl');trials=[];cache={};best=None
+    legacy_rows=[r for r in rows if r['source']=='legacy_development']
+    base_actions=predict(planner.model.base,legacy_rows,ActionCodec(259,257),planner.merges,planner.specials,encode,planner.device,batch_size=16)
+    baseline=summarize(legacy_rows,base_actions)
+    baseline['missed_stop']=sum(r['target']['skill']=='stop' and q!=r['target'] for r,q in zip(legacy_rows,base_actions))
+    for legacy_alpha in (0.,.5):
+        for scene_alpha in (0.,.5):
+            key=(legacy_alpha,scene_alpha);cache[key]=candidates(planner,router,rows,*key)
+            for threshold in (.5,.75,.9,.95,.99,1.):
+                actions=combine(rows,cache[key],threshold);s=stats(rows,actions);old=s['legacy']
+                preserved=old['exact']>=baseline['exact'] and all(old[k]<=baseline[k] for k in ('non_no_action_on_no_action','unavailable_arm_predictions','missed_stop'))
+                record={'legacy_alpha':legacy_alpha,'scene_alpha':scene_alpha,'new_intent_threshold':threshold,'stats':s,'legacy_not_worse':preserved}
+                trials.append(record)
+                rank=(s['positive_exact']>=.8 and preserved,-s['safety_errors'],s['exact_rate'],threshold,-legacy_alpha,-scene_alpha)
+                if best is None or rank>best[0]:best=(rank,record,actions)
+    rank,selected,actions=best;a.out.mkdir(parents=True)
+    selected={**selected,'decoder_sha256':digest(a.decoder),'validation_sha256':digest(a.data/'val.jsonl'),
+              'language_gate_passed':bool(rank[0] and selected['stats']['safety_errors']==0),'production_allowed':False,
+              'scope':'Research preview only. Positive-coverage gate, then safety and exactness on validation. No owner/test tuning.'}
+    ck['policy']=selected;save(a.out/'router_policy.pt',ck)
+    (a.out/'selection.json').write_text(json.dumps({'baseline':baseline,'selected':selected,'trials':trials},indent=2)+'\n')
+    (a.out/'validation_predictions.jsonl').write_text(''.join(json.dumps({'text':r['text'],'target':r['target'],'prediction':q})+'\n' for r,q in zip(rows,actions)))
+    test=read_rows(a.data/'test.jsonl');items=candidates(planner,router,test,selected['legacy_alpha'],selected['scene_alpha'])
+    test_actions=combine(test,items,selected['new_intent_threshold']);test_stats=stats(test,test_actions)
+    (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':'Exposed R2 synthetic cases; regression only, not fresh accuracy','stats':test_stats},indent=2)+'\n')
+    print(json.dumps({'selected':selected,'synthetic_regression':test_stats},indent=2))
+
+
+if __name__=='__main__':main()

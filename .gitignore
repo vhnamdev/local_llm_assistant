@@ -45,6 +45,7 @@ dist/
 /brain/data/processed/
 /brain/data/tokenized/
 /brain/data/nimo_*/
+/brain/data/intent_vnext_*/
 /ear/LibriSpeech
 datasets/
 
