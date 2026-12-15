@@ -2437,6 +2437,27 @@
       "battery_last_mv": 8042,
       "motor_board_subscriber_present": true,
       "observed_motor_commands": 0
+    },
+    "latest_followup": {
+      "date": "2026-12-15",
+      "condition": "Owner replugged LiDAR power, driver restarted with unchanged arguments, then placed an object approximately50cm in front of the vehicle.",
+      "owner_estimated_distance_from_vehicle_cm": 50,
+      "distance_is_approximate": true,
+      "distance_from_lidar_verified": false,
+      "snapshots": 10,
+      "snapshots_with_valid_navigation_feedback": 0,
+      "all_samples_have_zero_valid_distances": true,
+      "last_counts": {
+        "samples": 450,
+        "valid": 0,
+        "zero": 449,
+        "unknown": 1,
+        "front_samples": 76,
+        "front_valid": 0
+      },
+      "last_age_s": 0.17091632730370065,
+      "front_distance_measured": false,
+      "motor_commands_sent": false
     }
   }
 }
