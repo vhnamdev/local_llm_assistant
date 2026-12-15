@@ -66,7 +66,9 @@ def main():
     for split in ('train','val','test'):assert digest(a.data/(split+'.jsonl'))==meta['splits'][split]['sha256']
     ck=torch.load(a.init,map_location='cpu',weights_only=True)
     assert ck['tokenizer_sha256']==meta['tokenizer_sha256']
-    if ck.get('contract') is not None:raise ValueError('Initialize from preserved legacy baseline')
+    resume=tagged and ck.get('contract')==TAGGED_CONTRACT
+    if ck.get('contract') is not None and not resume:raise ValueError('Initialize from preserved baseline or a compatible tagged checkpoint')
+    if resume and ck['action_tokens']!=data_codec.manifest:raise ValueError('Tagged resume vocabulary mismatch')
     module,cls=ck['model_class'].split(':');model_class=getattr(importlib.import_module(module),cls)
     teacher=None
     if not a.adapter and a.teacher_weight>0:
@@ -90,6 +92,8 @@ def main():
         state[embedding][:len(vocab)+len(specials)]=source[embedding][:len(vocab)+len(specials)]
         for token in ck['action_tokens']:state[embedding][codec.ids[token['field'],token['value']]]=source[embedding][token['id']]
         state['lm_head.weight']=state[embedding];model.load_state_dict(state,strict=True);del source,state
+    if resume:
+        assert all(torch.equal(value,ck['model'][key]) for key,value in model.state_dict().items()),'Tagged warm-start changed weights before training'
     del ck
     parameters=sum(p.numel() for p in model.parameters());assert parameters+77736<5_000_000
     model=model.to(device);bf16=device.type=='cuda' and torch.cuda.is_bf16_supported()
@@ -100,13 +104,14 @@ def main():
         train=[train[i] for i in indices]
         val=[row for row in val if row['source']=='synthetic']
     def group(row):
+        if row.get('curriculum')=='hard_cases_v1':return ('hard_stop' if row['target']['skill']=='stop' else 'hard_reject' if row['target']['skill']=='no_action' else 'hard_other'),row['target']['skill']
         if row.get('curriculum'):return 'curriculum',row['target']['skill']
         if row.get('family','').startswith('owner_development/'):return 'anchor',row['target']['skill']
         if row['source']=='synthetic':kind='new_target' if row['target']['skill']!='no_action' else 'new_reject'
         else:kind='legacy_semantic' if row.get('legacy_semantic') else 'legacy_template'
         return kind,row['target']['skill']
     counts=Counter(map(group,train));skills=Counter(kind for kind,skill in counts)
-    masses={'new_target':.15,'new_reject':.10,'legacy_semantic':.25,'legacy_template':.20,'curriculum':.25,'anchor':.05}
+    masses={'new_target':.10,'new_reject':.10,'legacy_semantic':.15,'legacy_template':.10,'curriculum':.15,'anchor':.05,'hard_stop':.10,'hard_reject':.15,'hard_other':.10}
     weights=[masses[group(r)[0]]/skills[group(r)[0]]/counts[group(r)] for r in train]
     sampler=WeightedRandomSampler(weights,a.steps*a.batch_size,replacement=True,generator=torch.Generator().manual_seed(43))
     records=InstructionDataset(a.data/'train.pt')
@@ -128,6 +133,7 @@ def main():
     schedule=torch.optim.lr_scheduler.LambdaLR(optimizer,lambda step:min(1.,(step+1)/32)*(.1+.9*(1+math.cos(math.pi*min(step/(a.epochs*a.steps),1)))/2))
     contract=TAGGED_CONTRACT if tagged else ADAPTER_CONTRACT if a.adapter else CONTRACT
     a.out.mkdir(parents=True);manifest={'contract':contract,'arguments':{k:str(v) if isinstance(v,Path) else v for k,v in vars(a).items()},
+      'weights_continued':resume,'optimizer_resumed':False,
       'decision_sha256':meta.get('decision_sha256'),'input_contract':meta.get('input_contract'),
       'init_sha256':digest(a.init),'metadata_sha256':digest(a.data/'metadata.json'),'parameters':parameters,'brain_parameters_with_reserved_decision':parameters+77736,
       'selection':'Research: >=80% positive-task exact coverage first, then minimum validation safety errors and mean macro/exact. This is not a production acceptance gate.',

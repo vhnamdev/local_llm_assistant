@@ -382,8 +382,14 @@ For the tagged input contract, prepare predicted tags using
 `data.generators.prepare_tagged_intents` and train SLM with `--teacher-weight 0`;
 the old teacher expects a different prompt. The checkpoint is tied to the exact
 Decision hash and refuses a missing/mismatched Decision. Tagged inputs use the
-same formatter during data preparation and inference. Current tagged regression
-is worse than the previous candidate, so it remains a PC preview.
+same formatter during data preparation and inference. Tagged candidates still fail safety and legacy
+acceptance, so they remain PC previews.
+
+Targeted continuation data can be prepared with
+`data.generators.expand_intent_hard_cases`. Both training entry points accept
+`--init` to continue compatible checkpoint weights with a fresh optimizer;
+Decision also accepts `--lr`. Regenerate predicted tags after changing Decision,
+and keep validation/test sentences out of the added training examples.
 
 The daily-life/control/instruction curriculum adds 1,000 unique training
 utterances, 500 validation utterances and 500 held-out synthetic test utterances.
