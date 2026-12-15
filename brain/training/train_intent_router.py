@@ -28,7 +28,7 @@ def metrics(model,rows,device):
 
 def legacy_distillation(logits,teacher_logits,legacy):
     if not legacy.any():return logits.sum()*0
-    return F.kl_div(F.log_softmax(logits[legacy,:16]/2,-1),
+    return F.kl_div(F.log_softmax(logits[legacy]/2,-1)[:,:teacher_logits.shape[-1]],
                     F.softmax(teacher_logits[legacy]/2,-1),reduction='batchmean')*4
 
 
@@ -52,16 +52,18 @@ def main():
     if a.init:
         resumed,_=load_router(a.init)
         if sum(p.numel() for p in resumed.parameters())!=77866:raise ValueError('Resume requires the full 18-intent Decision model')
-        model.load_state_dict(resumed.state_dict(),strict=True);del resumed
+        model.load_state_dict(resumed.state_dict(),strict=True)
+        teacher=resumed.to(device).eval().requires_grad_(False);del resumed
     model=model.to(device);del original,state
     train=requested_rows(read_rows(a.data/'train.jsonl'));val=requested_rows(read_rows(a.data/'val.jsonl'))
     def group(row):
+        if row.get('curriculum')=='contrast_v2':return 'contrast'
         if row.get('curriculum')=='hard_cases_v1':return 'hard_stop' if SKILLS[row['label']]=='stop' else 'hard_reject' if SKILLS[row['label']]=='no_action' else 'hard_other'
         if row.get('curriculum'):return 'curriculum'
         if row.get('family','').startswith('owner_development/'):return 'anchor'
         if row['source']=='synthetic':return 'negative' if SKILLS[row['label']]=='no_action' else 'new'
         return 'semantic' if row['legacy_semantic'] else 'template'
-    masses={'semantic':.15,'template':.10,'new':.10,'negative':.10,'curriculum':.15,'anchor':.05,'hard_stop':.10,'hard_reject':.15,'hard_other':.10}
+    masses={'semantic':.15,'template':.05,'new':.05,'negative':.05,'curriculum':.10,'anchor':.05,'hard_stop':.05,'hard_reject':.10,'hard_other':.05,'contrast':.35}
     counts=Counter((group(r),r['label']) for r in train)
     skills=Counter(g for g,label in counts)
     weights=[masses[group(r)]/skills[group(r)]/counts[group(r),r['label']] for r in train]
@@ -74,7 +76,8 @@ def main():
     categories=torch.tensor(CATEGORY_IDS,device=device);a.out.mkdir(parents=True)
     manifest={'contract':CONTRACT,'init_sha256':digest(a.init) if a.init else None,'data_metadata_sha256':digest(a.data/'metadata.json'),'source_decision_sha256':digest(source),
               'train_samples':len(train),'validation_samples':len(val),'parameters':sum(p.numel() for p in model.parameters()),
-              'selection':'Research: >=80% new-task recall, then minimum false-action+missed-stop and mean macro/exact. Not a production acceptance gate.','owner20':'excluded, regression only','sampling_mass':masses,'distillation':'Frozen old Decision; conditional legacy logits KL temperature2 weight4; legacy rows only','arguments':vars(a)|{'data':str(a.data),'out':str(a.out),'init':str(a.init) if a.init else None},
+              'selection':'Research: >=80% new-task recall, then minimum false-action+missed-stop and mean macro/exact. Not a production acceptance gate.','owner20':'excluded, regression only','sampling_mass':masses,'distillation':'Frozen initialization Decision; full student distribution KL temperature2 weight4 on legacy rows',
+              'teacher_sha256':digest(a.init) if a.init else digest(source),'arguments':vars(a)|{'data':str(a.data),'out':str(a.out),'init':str(a.init) if a.init else None},
               'source_sha256':{str(x.relative_to(ROOT)):digest(x) for x in (Path(__file__),ROOT/'decision/intent_router.py',ROOT/'decision/nimo_v5_model.py')}}
     (a.out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     def checkpoint(epoch,stats):

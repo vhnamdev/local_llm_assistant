@@ -102,7 +102,7 @@ def evaluate_tagged(a,planner):
         raise ValueError('Tagged training dataset mismatch')
     a.out.mkdir(parents=True)
     selection=None
-    for split in ('val','test'):
+    for split in ('val','test')+(('regression',) if 'regression' in meta['splits'] else ()):
         if digest(a.data/(split+'.jsonl'))!=meta['splits'][split]['sha256']:raise ValueError('Dataset changed')
         saved=read_rows(a.data/(split+'.jsonl'))
         raw=[{k:v for k,v in r.items() if k not in ('input_contract','decision_tag','parser_status','parser_rejection')} for r in saved]
@@ -128,7 +128,9 @@ def evaluate_tagged(a,planner):
                        'validation_sha256':digest(a.data/'val.jsonl'),'tuning':'None after training; Decision tag + parser, no soft logit prior'}
             (a.out/'selection.json').write_text(json.dumps({'baseline':baseline,'selected':selection},indent=2)+'\n')
         else:
-            (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':meta['test_scope'],'stats':s},indent=2)+'\n')
+            result_file='synthetic_regression.json' if split=='test' else 'previous_regression.json'
+            scope=meta['test_scope'] if split=='test' else meta.get('regression_scope','Exposed previous benchmark; regression only')
+            (a.out/result_file).write_text(json.dumps({'scope':scope,'stats':s},indent=2)+'\n')
     print(json.dumps(selection),flush=True)
 
 

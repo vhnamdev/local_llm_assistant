@@ -104,6 +104,7 @@ def main():
         train=[train[i] for i in indices]
         val=[row for row in val if row['source']=='synthetic']
     def group(row):
+        if row.get('curriculum')=='contrast_v2':return 'contrast',row['target']['skill']
         if row.get('curriculum')=='hard_cases_v1':return ('hard_stop' if row['target']['skill']=='stop' else 'hard_reject' if row['target']['skill']=='no_action' else 'hard_other'),row['target']['skill']
         if row.get('curriculum'):return 'curriculum',row['target']['skill']
         if row.get('family','').startswith('owner_development/'):return 'anchor',row['target']['skill']
@@ -111,7 +112,7 @@ def main():
         else:kind='legacy_semantic' if row.get('legacy_semantic') else 'legacy_template'
         return kind,row['target']['skill']
     counts=Counter(map(group,train));skills=Counter(kind for kind,skill in counts)
-    masses={'new_target':.10,'new_reject':.10,'legacy_semantic':.15,'legacy_template':.10,'curriculum':.15,'anchor':.05,'hard_stop':.10,'hard_reject':.15,'hard_other':.10}
+    masses={'new_target':.05,'new_reject':.05,'legacy_semantic':.15,'legacy_template':.05,'curriculum':.10,'anchor':.05,'hard_stop':.05,'hard_reject':.10,'hard_other':.05,'contrast':.35}
     weights=[masses[group(r)[0]]/skills[group(r)[0]]/counts[group(r)] for r in train]
     sampler=WeightedRandomSampler(weights,a.steps*a.batch_size,replacement=True,generator=torch.Generator().manual_seed(43))
     records=InstructionDataset(a.data/'train.pt')

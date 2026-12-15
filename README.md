@@ -398,6 +398,17 @@ keep rolling `last.pt` and validation-selected `best.pt`, without one file per
 epoch. The campaign checks source files have not changed before each stage and
 never promotes weights to the robot.
 
+Reviewed cancellation and object-intent contrasts can be generated with
+`data.generators.generate_intent_contrasts`. The dataset keeps a new test separate
+from `regression.jsonl`; tagged evaluation writes each result separately.
+`prepare_tagged_intents --training-alternative-decision PATH` uses real predictions
+from an older producer for 20% of unique training texts only, while validation and
+test retain the current producer. No gold tags are supplied to SLM. Decision
+continuation now distills the full output distribution from its frozen
+initialization model, including all 18 labels, to reduce old-skill forgetting.
+The reviewed-data experiments remain rejected; see local reports for measured
+tradeoffs rather than treating added examples as an accepted robot capability.
+
 Targeted continuation data can be prepared with
 `data.generators.expand_intent_hard_cases`. Both training entry points accept
 `--init` to continue compatible checkpoint weights with a fresh optimizer;
