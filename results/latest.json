@@ -1,6 +1,6 @@
 {
   "schema": "nimo.latest-results.v1",
-  "updated_at": "2026-12-14",
+  "updated_at": "2026-12-15",
   "measurements_date": "2026-12-12",
   "runtime": {
     "hardware": "Raspberry Pi5 Model B Rev1.1,16GB",
@@ -2345,7 +2345,7 @@
       "stopped": true,
       "nonzero_commands_sent": 0
     },
-    "lidar_physical_target_check": "awaiting_owner_placed_cardboard_30_to_50cm"
+    "lidar_physical_target_check": "Owner later reported target about20cm from vehicle; distance from LiDAR unverified"
   },
   "drive_setup": {
     "date": "2026-12-14",
@@ -2377,10 +2377,6 @@
       "recovery_crc_valid_frames": 1302,
       "recovery_points": 15624,
       "recovery_nonzero_distances": 0,
-      "physical_target_cm": [
-        30,
-        50
-      ],
       "physical_target_scan": {
         "all": 448,
         "valid_finite": 0,
@@ -2388,7 +2384,13 @@
         "null": 1,
         "zero": 447
       },
-      "sensor_data_not_usable_for_navigation": true
+      "sensor_data_not_usable_for_navigation": true,
+      "requested_target_distance_from_lidar_cm": [
+        30,
+        50
+      ],
+      "owner_reported_target_distance_from_vehicle_cm": 20,
+      "distance_from_lidar_verified": false
     },
     "verification": {
       "unit_checks_passed": 15,
@@ -2408,5 +2410,33 @@
       "deployment/run_motion_pi.sh": "6b71cd082e4aaeb30b415a00918feb50b9498fa230496135be55f97b401de2e9"
     },
     "remaining": "Restore valid LiDAR ranging and verify odometry before the supervised10cm floor trial. Ground navigation has not been tested."
+  },
+  "lidar_recheck": {
+    "date": "2026-12-15",
+    "owner_reported_front_clearance_cm": 100,
+    "scope": "Read-only sensor recheck after owner power-on; no motor enable or motion requests. Front sector uses existing TF, mount alignment unverified.",
+    "fresh_distinct_samples": 30,
+    "valid_navigation_samples": 0,
+    "all_samples_valid_distance_count": 0,
+    "all_samples_front_valid_distance_count": 0,
+    "last_sample_counts": {
+      "samples": 448,
+      "valid": 0,
+      "clear": 0,
+      "zero": 447,
+      "unknown": 1,
+      "front_samples": 75,
+      "front_valid": 0
+    },
+    "last_sample_age_s": 0.1486539761140051,
+    "distance_to_front_not_measurable": true,
+    "motion_sent": false,
+    "state": "blocked_invalid_lidar",
+    "board": {
+      "battery_samples": 6,
+      "battery_last_mv": 8042,
+      "motor_board_subscriber_present": true,
+      "observed_motor_commands": 0
+    }
   }
 }
