@@ -4,6 +4,7 @@ from data.action_codec_v3 import ActionCodec
 from data.generators.generate_nimo_v2 import SCHEMA as LEGACY_SCHEMA,OBJECTS as LEGACY_OBJECTS,COLORS as LEGACY_COLORS
 
 CONTRACT='nimo.intent.v1'
+TAGGED_CONTRACT='nimo.intent.decision-tagged.v1'
 ADAPTER_CONTRACT='nimo.intent.scene-adapter.v1'
 OBJECTS=LEGACY_OBJECTS+('any','bottle','book','box','person','chair')
 COLORS=LEGACY_COLORS+('any',)

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import torch
 from data.action_codec_v3 import ActionCodec
-from data.intent_vnext import ADAPTER_CONTRACT
+from data.intent_vnext import ADAPTER_CONTRACT,TAGGED_CONTRACT
 from decision.intent_router import load_router,probabilities,routing_priors,SKILLS
 from decision.evaluate_nimo_v5 import guided_predict
 from evaluation.action_metrics_v3 import predict,summarize
@@ -91,6 +91,47 @@ def evaluate_full(a,planner):
     print(json.dumps(selected),flush=True)
 
 
+def evaluate_tagged(a,planner):
+    from inference.tagged_input import prepare
+    from inference.intent_routing import compose_full
+    from decision.evaluate_nimo_v5 import load_slm
+    meta=json.loads((a.data/'metadata.json').read_text())
+    if meta.get('input_contract')!=TAGGED_CONTRACT or digest(a.router)!=meta['decision_sha256']:
+        raise ValueError('Tagged dataset/Decision mismatch')
+    if digest(a.data/'metadata.json')!=torch.load(a.decoder,map_location='cpu',weights_only=True)['manifest']['metadata_sha256']:
+        raise ValueError('Tagged training dataset mismatch')
+    a.out.mkdir(parents=True)
+    selection=None
+    for split in ('val','test'):
+        if digest(a.data/(split+'.jsonl'))!=meta['splits'][split]['sha256']:raise ValueError('Dataset changed')
+        saved=read_rows(a.data/(split+'.jsonl'))
+        raw=[{k:v for k,v in r.items() if k not in ('input_contract','decision_tag','parser_status','parser_rejection')} for r in saved]
+        raw=[{**r,'text':r['original_text']} for r in raw]
+        p=probabilities(planner.router,raw,planner.device)
+        prepared=[{**r,**prepare(r['text'],SKILLS[int(prob.argmax())])} for r,prob in zip(raw,p)]
+        if any(r['decision_tag']!=old['decision_tag'] or r['text']!=old['text'] for r,old in zip(prepared,saved)):
+            raise ValueError('Prepared tags/parser differ from runtime')
+        actions=predict(planner.model,prepared,planner.codec,planner.merges,planner.specials,encode,planner.device,batch_size=16)
+        final=[action for action,route in compose_full(raw,actions)];s=stats(raw,final)
+        evidence=[{'text':r['text'],'arm_available':r['state']['arm_available'],'decision_tag':i['decision_tag'],'parsed_text':i['text'],'domain':r.get('domain'),
+                   'target':r['target'],'raw_prediction':action,'prediction':result}
+                  for r,i,action,result in zip(raw,prepared,actions,final)]
+        (a.out/(split+'_predictions.jsonl')).write_text(''.join(json.dumps(r)+'\n' for r in evidence))
+        if split=='val':
+            legacy=[r for r in raw if r['source']=='legacy_development']
+            model,codec,merges,specials,_=load_slm(Path(__file__).resolve().parents[1]/'checkpoints/nimo_v43_js00/best.pt',a.device)
+            baseline=stats(legacy,predict(model,legacy,codec,merges,specials,encode,a.device,batch_size=16));del model
+            old=s['legacy'];preserved=old['exact']>=baseline['exact'] and all(old[k]<=baseline[k] for k in ('non_no_action_on_no_action','unavailable_arm_predictions','missed_stop'))
+            selection={'kind':'decision_tagged','stats':s,'legacy_not_worse':preserved,
+                       'language_gate_passed':bool(preserved and s['positive_exact']>=.8 and s['safety_errors']==0),
+                       'production_allowed':False,'decoder_sha256':digest(a.decoder),'decision_sha256':digest(a.router),
+                       'validation_sha256':digest(a.data/'val.jsonl'),'tuning':'None after training; Decision tag + parser, no soft logit prior'}
+            (a.out/'selection.json').write_text(json.dumps({'baseline':baseline,'selected':selection},indent=2)+'\n')
+        else:
+            (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':meta['test_scope'],'stats':s},indent=2)+'\n')
+    print(json.dumps(selection),flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--decoder',type=Path,required=True)
     p.add_argument('--router',type=Path,required=True);p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
@@ -99,7 +140,9 @@ def main():
     if a.out.exists():p.error('Choose a new report directory')
     torch.set_num_threads(2)
     if a.device=='cuda':torch.cuda.set_per_process_memory_fraction(.13)
-    planner=IntentPlanner(a.decoder,a.device)
+    header=torch.load(a.decoder,map_location='cpu',weights_only=True);tagged=header.get('contract')==TAGGED_CONTRACT;del header
+    planner=IntentPlanner(a.decoder,a.device,router_checkpoint=a.router if tagged else None)
+    if tagged:return evaluate_tagged(a,planner)
     if planner.contract!=ADAPTER_CONTRACT:return evaluate_full(a,planner)
     router,ck=load_router(a.router,a.device);assert sum(p.numel() for p in planner.model.parameters())+sum(p.numel() for p in router.parameters())<5_000_000
     rows=read_rows(a.data/'val.jsonl');trials=[];cache={};best=None

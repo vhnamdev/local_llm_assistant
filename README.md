@@ -352,22 +352,24 @@ acknowledgements. It does not use live ASR/CV or connect to hardware motors.
 
 ## Natural-language intent research (PC preview)
 
-The isolated vNext pipeline trains object/colour/position intents with either
-a frozen-base adapter or a separate full-SLM candidate. Decision is retrained
-first, then SLM; the full candidate uses a soft Decision prior. Both alternatives
-remain below 5M parameters. Candidate routing still causes legacy regressions and false
+The latest isolated experiment runs the full sentence through Decision first,
+then a parser that retains its tag, then SLM using both the tag and compact text.
+Negation, conditions and compound clauses remain in the input. Tags come from
+the actual frozen Decision, not gold labels. Previous scene-adapter and soft-prior
+experiments remain separate. The combined brain stays below 5M parameters. Candidate routing still causes legacy regressions and false
 activations: it has **not passed promotion** and is not deployed on the robot.
 
 With the local research checkpoints available:
 
 ```bash
 PYTHONPATH=brain:. python -m inference.run_intent \
-  --checkpoint brain/checkpoints/intent_vnext_20261215_scene_positive/best.pt \
-  --router deployment/runs/2026-12-15/slm_vnext/routing_semantic/router_policy.pt \
+  --checkpoint brain/checkpoints/intent_vnext_20261215_tagged/best.pt \
+  --router brain/checkpoints/intent_router_20261215_daily/best.pt \
   --text "go to that things has blue colour"
 ```
 
-This produces an approach-object intent with `color=blue`, together with
+The trace includes the original text, Decision tag and parser result. This example
+produces an approach-object intent with `color=blue`, together with
 `motion_allowed=false`. Optional `--image PATH` previews colour selection in a
 recorded image; it provides neither a fresh metric target nor motor access.
 Shapes, sizes, relations and owner-relative compound commands need a further
@@ -375,6 +377,13 @@ contract revision. Train Decision first with `training.train_intent_router`, the
 `training.train_intent_vnext` (`--teacher-weight` controls legacy distillation); `evaluation.evaluate_intent_routing` selects on
 validation and reports exposed synthetic regression. Data, weights and detailed
 local reports are excluded from Git.
+
+For the tagged input contract, prepare predicted tags using
+`data.generators.prepare_tagged_intents` and train SLM with `--teacher-weight 0`;
+the old teacher expects a different prompt. The checkpoint is tied to the exact
+Decision hash and refuses a missing/mismatched Decision. Tagged inputs use the
+same formatter during data preparation and inference. Current tagged regression
+is worse than the previous candidate, so it remains a PC preview.
 
 The daily-life/control/instruction curriculum adds 1,000 unique training
 utterances, 500 validation utterances and 500 held-out synthetic test utterances.

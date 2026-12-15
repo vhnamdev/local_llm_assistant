@@ -2,7 +2,7 @@
 from pathlib import Path
 import torch
 from data.action_codec_v3 import ActionCodec
-from data.intent_vnext import CONTRACT,SCHEMA,ADAPTER_CONTRACT,AdapterCodec
+from data.intent_vnext import CONTRACT,SCHEMA,ADAPTER_CONTRACT,AdapterCodec,TAGGED_CONTRACT
 from evaluation.action_metrics_v3 import predict
 from model.config import ModelConfig
 from model.nimo import NIMO
@@ -13,7 +13,7 @@ from training.train_nimo_v43 import ROOT,digest
 class IntentPlanner:
     def __init__(self,checkpoint,device='cpu',*,router_checkpoint=None):
         ck=torch.load(Path(checkpoint),map_location='cpu',weights_only=True)
-        kinds={CONTRACT:'model.nimo:NIMO',ADAPTER_CONTRACT:'model.intent_adapter:IntentNIMO'}
+        kinds={CONTRACT:'model.nimo:NIMO',ADAPTER_CONTRACT:'model.intent_adapter:IntentNIMO',TAGGED_CONTRACT:'model.nimo:NIMO'}
         if ck.get('contract') not in kinds or ck.get('model_class')!=kinds[ck['contract']]:raise ValueError('Expected isolated intent-v1 checkpoint')
         self.contract=ck['contract']
         if ck['tokenizer_file']!='nimo_v3b_byte.json':raise ValueError('Unsupported intent tokenizer')
@@ -32,13 +32,17 @@ class IntentPlanner:
         self.model.load_state_dict(ck['model'],strict=True)
         if sum(p.numel() for p in self.model.parameters())+77736>=5_000_000:raise ValueError('Brain budget exceeded')
         self.model=self.model.to(self.device).eval()
-        self.router=None;self.policy=None;self.last_route='scene_raw'
+        self.router=None;self.policy=None;self.last_route='scene_raw';self.last_input=None
+        if self.contract==TAGGED_CONTRACT and router_checkpoint is None:raise ValueError('Tagged SLM requires its frozen Decision checkpoint')
         if router_checkpoint is not None:
             from decision.intent_router import load_router
             self.router,router_ck=load_router(router_checkpoint,self.device)
             self.policy=router_ck.get('policy')
-            if not self.policy or self.policy.get('decoder_sha256')!=digest(Path(checkpoint)):raise ValueError('Missing or mismatched routing selection policy')
-            if (self.policy.get('kind')=='full_intent')!=(self.contract==CONTRACT):raise ValueError('Routing policy architecture mismatch')
+            if self.contract==TAGGED_CONTRACT:
+                if digest(Path(router_checkpoint))!=ck['manifest']['decision_sha256']:raise ValueError('Tagged Decision hash mismatch')
+            else:
+                if not self.policy or self.policy.get('decoder_sha256')!=digest(Path(checkpoint)):raise ValueError('Missing or mismatched routing selection policy')
+                if (self.policy.get('kind')=='full_intent')!=(self.contract==CONTRACT):raise ValueError('Routing policy architecture mismatch')
             if sum(p.numel() for p in self.model.parameters())+sum(p.numel() for p in self.router.parameters())>=5_000_000:raise ValueError('Combined brain budget exceeded')
 
     def predict(self,text,arm_available=False):
@@ -52,7 +56,16 @@ class IntentPlanner:
         from decision.evaluate_nimo_v5 import guided_predict
         from inference.command_input import compact_command
         from inference.intent_routing import choose,reject
-        p=probabilities(self.router,rows,self.device);prior,category,scene_prior=routing_priors(p,rows)
+        p=probabilities(self.router,rows,self.device)
+        if self.contract==TAGGED_CONTRACT:
+            from inference.tagged_input import prepare
+            from inference.intent_routing import compose_full
+            self.last_input=prepare(rows[0]['text'],SKILLS[int(p[0].argmax())])
+            tagged_rows=[{**rows[0],**self.last_input}]
+            actions=predict(self.model,tagged_rows,self.codec,self.merges,self.specials,encode,self.device,batch_size=1)
+            result,trace=compose_full(rows,actions)[0];self.last_route='decision_tagged/'+trace
+            return result
+        prior,category,scene_prior=routing_priors(p,rows)
         if self.contract==CONTRACT:
             from decision.intent_router import full_intent_prior
             from inference.intent_routing import compose_full

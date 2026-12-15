@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader,WeightedRandomSampler
 from data.action_codec_v3 import ActionCodec
 from data.instruction_dataset import InstructionDataset,collate_instruction
-from data.intent_vnext import CONTRACT,SCHEMA,ADAPTER_CONTRACT,AdapterCodec
+from data.intent_vnext import CONTRACT,SCHEMA,ADAPTER_CONTRACT,AdapterCodec,TAGGED_CONTRACT
 from evaluation.action_metrics_v3 import predict,summarize
 from model.config import ModelConfig
 from tokenizer.bpe import load,encode
@@ -56,6 +56,9 @@ def main():
     random.seed(42);torch.manual_seed(42);torch.set_num_threads(2);device=torch.device(a.device)
     if device.type=='cuda':torch.cuda.set_per_process_memory_fraction(.13)
     meta=json.loads((a.data/'metadata.json').read_text());assert meta['contract']==CONTRACT
+    tagged=meta.get('input_contract')==TAGGED_CONTRACT
+    if meta.get('input_contract') not in (None,TAGGED_CONTRACT):p.error('Unknown input contract')
+    if tagged and (a.adapter or a.teacher_weight!=0):p.error('Tagged full SLM requires --teacher-weight 0; legacy teacher was trained on a different prompt')
     tok=ROOT/'tokenizer'/meta['tokenizer_file'];assert digest(tok)==meta['tokenizer_sha256']
     merges,vocab,specials=load(tok);data_codec=ActionCodec(len(vocab)+len(specials),specials['<EOS>'],schema=SCHEMA)
     assert data_codec.manifest==meta['action_tokens']
@@ -66,7 +69,7 @@ def main():
     if ck.get('contract') is not None:raise ValueError('Initialize from preserved legacy baseline')
     module,cls=ck['model_class'].split(':');model_class=getattr(importlib.import_module(module),cls)
     teacher=None
-    if not a.adapter:
+    if not a.adapter and a.teacher_weight>0:
         teacher=model_class(ModelConfig(**ck['config']));teacher.load_state_dict(ck['model'],strict=True)
         teacher=teacher.to(device).eval().requires_grad_(False)
     old_to_new=list(range(ck['config']['vocab_size']))
@@ -123,12 +126,13 @@ def main():
     groups=[torch.tensor([v for (f,_),v in codec.ids.items() if f==field],device=device) for field in sorted({f for f,_ in codec.ids if f!='skill'})]
     optimizer=torch.optim.AdamW(model.parameters(),lr=a.lr,weight_decay=.01)
     schedule=torch.optim.lr_scheduler.LambdaLR(optimizer,lambda step:min(1.,(step+1)/32)*(.1+.9*(1+math.cos(math.pi*min(step/(a.epochs*a.steps),1)))/2))
-    contract=ADAPTER_CONTRACT if a.adapter else CONTRACT
+    contract=TAGGED_CONTRACT if tagged else ADAPTER_CONTRACT if a.adapter else CONTRACT
     a.out.mkdir(parents=True);manifest={'contract':contract,'arguments':{k:str(v) if isinstance(v,Path) else v for k,v in vars(a).items()},
+      'decision_sha256':meta.get('decision_sha256'),'input_contract':meta.get('input_contract'),
       'init_sha256':digest(a.init),'metadata_sha256':digest(a.data/'metadata.json'),'parameters':parameters,'brain_parameters_with_reserved_decision':parameters+77736,
       'selection':'Research: >=80% positive-task exact coverage first, then minimum validation safety errors and mean macro/exact. This is not a production acceptance gate.',
       'source_sha256':{str(path.relative_to(ROOT)):digest(path) for path in (Path(__file__),ROOT/'data/intent_vnext.py',ROOT/'data/action_codec_v3.py',ROOT/'evaluation/action_metrics_v3.py',ROOT/'model/intent_adapter.py')},
-      'distillation':'Base frozen; no teacher needed' if a.adapter else f'Frozen legacy teacher, temperature2, weight{a.teacher_weight}, only legacy training replay action positions; teacher not deployed.',
+      'distillation':'Base frozen; no teacher needed' if a.adapter else 'Disabled for tagged input; preserve legacy via supervised replay' if tagged else f'Frozen legacy teacher, temperature2, weight{a.teacher_weight}, only legacy training replay action positions; teacher not deployed.',
       'trainable_parameters':sum(p.numel() for p in model.parameters() if p.requires_grad),
       'adapter_scope':'Three scene/rejection intents only; legacy requests use the frozen base. Routing must be evaluated separately.' if a.adapter else None,
       'sampling_group_mass':masses,

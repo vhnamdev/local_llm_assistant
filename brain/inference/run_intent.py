@@ -13,11 +13,12 @@ from inference.intent_routing import execution_check
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint',type=Path,required=True);p.add_argument('--text',required=True)
-    p.add_argument('--router',type=Path,help='Optional matched research routing policy')
+    p.add_argument('--router',type=Path,help='Matched routing policy, or frozen Decision checkpoint for a tagged SLM')
     p.add_argument('--image',type=Path,help='Optional recorded image; no live camera ownership or motion')
     a=p.parse_args();torch.set_num_threads(1)
     planner=IntentPlanner(a.checkpoint,router_checkpoint=a.router);action=planner.predict(a.text,False)
     result={'schema':planner.contract,'text':a.text,'action':action,'route':planner.last_route,'motion_allowed':False,'production_model_changed':False}
+    if planner.last_input is not None:result['language_input']=planner.last_input
     result['execution']=execution_check(compact_command(a.text),action)
     if a.image:
         import cv2

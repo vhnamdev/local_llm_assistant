@@ -47,7 +47,10 @@ class ActionCodec:
         return None
 
 def make_prefix(sample, merges, specials, encode):
-    prompt, _ = format_sample({**sample,'target':{}})
+    if 'input_contract' in sample:
+        from inference.tagged_input import format_prompt
+        prompt=format_prompt(sample)
+    else:prompt, _ = format_sample({**sample,'target':{}})
     return [specials['<BOS>']] + encode(prompt, merges)
 
 def make_record(sample, codec, merges, specials, encode):
