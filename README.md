@@ -376,6 +376,15 @@ contract revision. Train Decision first with `training.train_intent_router`, the
 validation and reports exposed synthetic regression. Data, weights and detailed
 local reports are excluded from Git.
 
+The daily-life/control/instruction curriculum adds 1,000 unique training
+utterances, 500 validation utterances and 500 held-out synthetic test utterances.
+Generate the local dataset with `data.generators.generate_daily_intents`.
+The new bank is mixed with existing replay and expanded to both arm-capability
+states; these paired records are not counted as extra spoken sentences.
+Use `training.train_intent_vnext --defer-test` to keep test scoring until after
+checkpoint and soft-prior selection. Everyday conversation is labelled for
+social response or no physical action; this does not add free-form dialogue.
+
 ## Repository structure
 
 The maintained language training entry points are

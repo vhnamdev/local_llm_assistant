@@ -69,7 +69,7 @@ def requested_rows(rows):
         expected={'skill':'no_action','args':{'reason':'unavailable'}} if action['skill'] in ARM_SKILLS else action
         if false['target']!=expected:raise ValueError('Incorrect capability pair')
         result.append({'text':true['text'],'label':SKILLS.index(action['skill']),'source':true['source'],
-                       'legacy_semantic':true.get('legacy_semantic',False)})
+                       'legacy_semantic':true.get('legacy_semantic',False),'curriculum':true.get('curriculum'),'family':true.get('family','')})
     return result
 
 

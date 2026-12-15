@@ -1,5 +1,6 @@
 """Development-only routing selection. Original weights and all physical paths remain untouched."""
 import argparse
+from collections import defaultdict
 import json
 from pathlib import Path
 import torch
@@ -25,6 +26,14 @@ def stats(rows,actions):
     if ix:
         s['legacy']=summarize([rows[i] for i in ix],[actions[i] for i in ix])
         s['legacy']['missed_stop']=sum(rows[i]['target']['skill']=='stop' and actions[i]!=rows[i]['target'] for i in ix)
+    groups=defaultdict(list)
+    for row,action in zip(rows,actions):groups[row['text']].append(action==row['target'])
+    s['unique_utterances']=len(groups);s['utterances_all_states_exact']=sum(all(v) for v in groups.values())
+    current=[(r,q) for r,q in zip(rows,actions) if r.get('curriculum')]
+    if current:
+        s['new_corpus']=summarize([r for r,q in current],[q for r,q in current])
+        s['per_domain']={domain:summarize([r for r,q in current if r['domain']==domain],[q for r,q in current if r['domain']==domain])
+                         for domain in sorted({r['domain'] for r,q in current})}
     return s
 
 
@@ -77,7 +86,8 @@ def evaluate_full(a,planner):
     test_actions=predict(planner.model,test,planner.codec,planner.merges,planner.specials,encode,a.device,batch_size=16,
                          skill_log_prior=selected['alpha']*full_intent_prior(test_p,test))
     test_actions=[action for action,route in compose_full(test,test_actions)]
-    (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':'Exposed synthetic cases; regression only','stats':stats(test,test_actions)},indent=2)+'\n')
+    (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':json.loads((a.data/'metadata.json').read_text())['test_scope'],'stats':stats(test,test_actions)},indent=2)+'\n')
+    (a.out/'test_predictions.jsonl').write_text(''.join(json.dumps({'text':r['text'],'domain':r.get('domain'),'target':r['target'],'prediction':q})+'\n' for r,q in zip(test,test_actions)))
     print(json.dumps(selected),flush=True)
 
 

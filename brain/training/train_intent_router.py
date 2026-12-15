@@ -48,9 +48,11 @@ def main():
     model.load_state_dict(state,strict=True);model=model.to(device);del original,state
     train=requested_rows(read_rows(a.data/'train.jsonl'));val=requested_rows(read_rows(a.data/'val.jsonl'))
     def group(row):
+        if row.get('curriculum'):return 'curriculum'
+        if row.get('family','').startswith('owner_development/'):return 'anchor'
         if row['source']=='synthetic':return 'negative' if SKILLS[row['label']]=='no_action' else 'new'
         return 'semantic' if row['legacy_semantic'] else 'template'
-    masses={'semantic':.35,'template':.25,'new':.25,'negative':.15}
+    masses={'semantic':.25,'template':.20,'new':.15,'negative':.10,'curriculum':.25,'anchor':.05}
     counts=Counter((group(r),r['label']) for r in train)
     skills=Counter(g for g,label in counts)
     weights=[masses[group(r)]/skills[group(r)]/counts[group(r),r['label']] for r in train]

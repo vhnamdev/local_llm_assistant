@@ -47,6 +47,7 @@ def main():
     p.add_argument('--epochs',type=int,default=12);p.add_argument('--steps',type=int,default=256)
     p.add_argument('--batch-size',type=int,default=8);p.add_argument('--lr',type=float,default=2e-4)
     p.add_argument('--device',choices=('cpu','cuda'),default='cuda')
+    p.add_argument('--defer-test',action='store_true',help='Keep test closed until the composed policy is frozen')
     p.add_argument('--teacher-weight',type=float,default=2.,help='Legacy KL weight at temperature 2')
     p.add_argument('--adapter',action='store_true',help='Train small adapters and new token rows; preserve the frozen base exactly')
     a=p.parse_args()
@@ -96,11 +97,13 @@ def main():
         train=[train[i] for i in indices]
         val=[row for row in val if row['source']=='synthetic']
     def group(row):
+        if row.get('curriculum'):return 'curriculum',row['target']['skill']
+        if row.get('family','').startswith('owner_development/'):return 'anchor',row['target']['skill']
         if row['source']=='synthetic':kind='new_target' if row['target']['skill']!='no_action' else 'new_reject'
         else:kind='legacy_semantic' if row.get('legacy_semantic') else 'legacy_template'
         return kind,row['target']['skill']
     counts=Counter(map(group,train));skills=Counter(kind for kind,skill in counts)
-    masses={'new_target':.25,'new_reject':.15,'legacy_semantic':.35,'legacy_template':.25}
+    masses={'new_target':.15,'new_reject':.10,'legacy_semantic':.25,'legacy_template':.20,'curriculum':.25,'anchor':.05}
     weights=[masses[group(r)[0]]/skills[group(r)[0]]/counts[group(r)] for r in train]
     sampler=WeightedRandomSampler(weights,a.steps*a.batch_size,replacement=True,generator=torch.Generator().manual_seed(43))
     records=InstructionDataset(a.data/'train.pt')
@@ -169,6 +172,10 @@ def main():
         legacy_rows=read_rows(ROOT/'data/nimo_v3/nimo_v41_byte/val.jsonl')
         legacy_stats,_=assess(model.base,[{**r,'source':'legacy_development'} for r in legacy_rows],legacy_codec,merges,specials,device,a.batch_size)
         (a.out/'preserved_legacy.json').write_text(json.dumps({'bit_exact_base_weights':True,'stats':legacy_stats},indent=2)+'\n')
+    if a.defer_test:
+        assert digest(a.init)==manifest['init_sha256']
+        print(json.dumps({'event':'complete','best_epoch':best_epoch,'init_unchanged':True,'test_opened':False}),flush=True)
+        return
     # No training or selection occurs after opening these test labels.
     test=read_rows(a.data/'test.jsonl');test_stats,preds=assess(model,test,codec,merges,specials,device,a.batch_size)
     (a.out/'synthetic_test.json').write_text(json.dumps({'selected_epoch':best_epoch,'stats':test_stats,'scope':meta['test_scope']},indent=2)+'\n')
