@@ -7,7 +7,7 @@ from .core import vector,rotation
 class FetchMission:
     hardware_ready=False
 
-    def __init__(self,request,return_pose,search_points,*,now,base_height_m,timeout=180.,sensor_timeout=.25,approach_only=False):
+    def __init__(self,request,return_pose,search_points,*,now,base_height_m,timeout=180.,sensor_timeout=.25,approach_only=False,resources=None):
         if not isinstance(request,dict) or set(request)!={'schema','object','color'} or request['schema']!='nimo.fetch.operator.v1':
             raise ValueError('Expected versioned operator fetch request; frozen SLM schema is unchanged')
         if request['object'] not in ('box','block','ball','cup','toy') or request['color'] not in ('yellow','red','blue','green'):
@@ -23,8 +23,12 @@ class FetchMission:
         if points.ndim!=2 or points.shape[1]!=2 or len(points)==0 or not np.isfinite(points).all():raise ValueError('Expected ordered metric search points')
         self.search_points=points.copy();self.index=0;self.phase='search';self.target=None
         self.deadline=now+timeout;self.sensor_timeout=sensor_timeout;self.last_now=now;self.history=['search'];self.approach=None
+        self.resources=resources
+        if resources is not None:resources.set_phase('search')
 
-    def _transition(self,phase):self.phase=phase;self.history.append(phase)
+    def _transition(self,phase,**feedback):
+        if self.resources is not None:self.resources.set_phase(phase,**feedback)
+        self.phase=phase;self.history.append(phase)
 
     def check(self,now):
         if not math.isfinite(now) or now<self.last_now:raise ValueError('Invalid/reversed mission clock')
@@ -57,7 +61,7 @@ class FetchMission:
         if distance<=standoff:raise ValueError('Target too close for the provisional approach model')
         self.target=target;self.approach=target[:2]-standoff*delta/distance;self._transition('approach');return True
 
-    def arrived(self,state,*,stamp,now):
+    def arrived(self,state,*,stamp,now,navigation_stopped=False):
         state=self.feedback(state,stamp=stamp,now=now)
         if np.linalg.norm(state[:2]-self.next_goal())>.011 or np.linalg.norm(state[3:])>.005:
             raise ValueError('Base must arrive and settle before advancing mission')
@@ -66,8 +70,8 @@ class FetchMission:
         if self.phase=='search':
             self.index+=1
             if self.index>=len(self.search_points):self._transition('failed')
-        elif self.phase=='approach':self._transition('verify_target' if self.approach_only else 'grasp')
-        elif self.phase=='return':self._transition('place')
+        elif self.phase=='approach':self._transition('verify_target' if self.approach_only else 'grasp',state=state,stamp=stamp,now=now,navigation_stopped=navigation_stopped)
+        elif self.phase=='return':self._transition('place',state=state,stamp=stamp,now=now,navigation_stopped=navigation_stopped)
 
     def target_in_base(self,state,*,observation,stamp,now):
         state=self.feedback(state,stamp=stamp,now=now)

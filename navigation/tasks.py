@@ -18,10 +18,11 @@ class MotionTasks:
     position_tolerance = .01
     yaw_tolerance = math.pi / 180
 
-    def __init__(self, navigation):
+    def __init__(self, navigation, resources=None):
         if navigation.config.safety_mode != 'motor_only' or navigation.execution['control'] is None:
             raise ValueError('Motion integration requires explicit control and motor-only Safety')
         self.navigation = navigation
+        self.resources = resources
         self.config = navigation.config
         self.goal = None
         self.status = 'idle'
@@ -47,6 +48,8 @@ class MotionTasks:
         self.status = 'idle'
 
     def _start(self, state, goal, circles, now, turn_angle=None, waypoints=None):
+        if self.resources is not None and not self.resources.snapshot()['allowed']['navigation']:
+            raise RuntimeError('Navigation paused during manipulation')
         if self.navigation.estop:
             raise ValueError('Emergency stop is latched; explicit clear is required')
         circles = obstacles(circles)
@@ -125,6 +128,12 @@ class MotionTasks:
         return command,'precision'
 
     def command(self, state, circles, *, stamp, now=None, perception_valid=False):
+        if self.resources is not None and self.goal is not None and not self.navigation.estop:
+            with self.resources.job('navigation'):
+                return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
+        return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
+
+    def _command(self, state, circles, *, stamp, now=None, perception_valid=False):
         if self.navigation.estop:return np.zeros(3),self.snapshot()
         if self.goal is None:return np.zeros(3),self.snapshot()
         try:
@@ -172,7 +181,7 @@ class MotionTasks:
             return np.zeros(3),{**self.snapshot(),'error':str(error)}
 
 
-def load_motion_bundle(path):
+def load_motion_bundle(path, *, resources=None):
     """Load frozen numerical controllers; no ROS2, Rust execution or actuator transport."""
     path=Path(path)
     bundle=json.loads(path.read_text())
@@ -192,4 +201,4 @@ def load_motion_bundle(path):
     if agents['coordinator'].execution!=execution and bundle.get('explicit_control_transfer') is not True:
         raise ValueError('Unlabelled control transfer')
     navigation=NavigationController(agents['pf'].act,agents['oa'].act,agents['coordinator'].act,cfg,execution=execution)
-    return MotionTasks(navigation),bundle
+    return MotionTasks(navigation,resources=resources),bundle

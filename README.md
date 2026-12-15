@@ -20,8 +20,10 @@ flowchart LR
     E --> F[Rust Skills / Tools]
     F --> G[Plan results and nonverbal emotion sounds]
     H[Pi ROS camera] --> I[CV: detector and bounding boxes]
-    J[Runtime coordinator] -. schedules compute .-> C
+    J[ResourceAgent: task and CPU budget] -. admits compute .-> C
     J -. schedules compute .-> I
+    J -. admits compute .-> E
+    J -. admits compute .-> K[Navigation and arm compute]
 ```
 
 - **Ear:** streaming Zipformer INT8 for English, with Whisper.cpp available as
@@ -39,8 +41,38 @@ flowchart LR
 The SLM loads **before the runtime announces readiness** and stays in RAM for
 that session. It waits while Ear transcribes, then runs once the parser accepts
 the command. CV continues at 640px; new 960px passes wait until voice processing
-has been idle for one second. By default, the client only plans motion and does
+has been idle for one second and the CPU budget permits it. By default, the client only plans motion and does
 not connect to a motor backend.
+
+## ResourceAgent scheduling
+
+A small rule-based ResourceAgent admits work by task phase and measured CPU.
+Models stay resident; inactive modules skip inference. It adds no language model.
+
+| Task | Admitted compute |
+| --- | --- |
+| Listen / plan | Ear, then SLM/Decision; camera continues |
+| Search / approach / return | Navigation and camera; voice remains available |
+| Grasp / place | Arm compute; Ear, SLM and navigation paused after the base stops |
+
+Sensor IO, emergency stop, motor leases and camera remain active. Grasp/place
+admission requires fresh stationary feedback, confirmed stopped navigation and
+finished in-flight inference. Hardware arm readiness remains false.
+At 85% CPU, CV submissions are reduced to at most 2 Hz and 960px passes defer;
+normal scheduling resumes at 75%. This reduces load; it is not a CPU quota.
+Classes, boxes, source timestamps and existing motion guards are unchanged.
+
+On the Pi, the budgeted full-compute trial uses about 85% mean host CPU,
+with 1.7 Hz CV; earlier unbudgeted short trials used 91–92%. A separate numerical
+grasp phase blocks Ear/SLM/navigation, keeps camera running and uses 62–72% CPU
+with concept FK/IK. These are short stationary tests, not real grasp acceptance.
+104 PC checks and installed voice/viewer smoke pass. Detailed local evidence:
+`deployment/runs/2026-12-15/resource_agent/REPORT.md`.
+
+The running legacy motor service is preserved. New voice sessions use a local
+coordinator with it; the updated service exposes shared coordination after its
+next permitted restart. Mission-phase integration is verified in the research
+fetch workflow; physical fetching remains unavailable.
 
 ## Current prerequisite work (December 15)
 

@@ -17,21 +17,23 @@ def run(*,mock_manipulation=False,approach_only=False,command=None):
     if type(approach_only) is not bool or (approach_only and mock_manipulation):raise ValueError('Approach-only cannot mock manipulation')
     import torch
     from inference.rust_skills import RustSkills
+    from deployment.resources import ResourceAgent
+    resources=ResourceAgent()
     torch.set_num_threads(1)
-    tasks,bundle=load_motion_bundle(Path(__file__).parent/'runs/control_campaign_v4/candidate_bundle.json')
+    tasks,bundle=load_motion_bundle(Path(__file__).parent/'runs/control_campaign_v4/candidate_bundle.json',resources=resources)
     cfg=tasks.config;skills=RustSkills();state=np.zeros(6);circles=np.array([[.4,0,.08,0,0]])
     planner=RoutePlanner([-1,-1,2,1],radius=cfg.robot_radius,margin=cfg.margin)
     request={'schema':'nimo.fetch.operator.v1','object':'box','color':'yellow'};language=None
     if command is not None:
         if not approach_only:raise ValueError('Text commands require the no-arm approach-only demo')
         from ear.ssh_audio import AudioSession
-        language=AudioSession().plan(command)
+        language=AudioSession(resources=resources).plan(command)
         if language['action']['skill']!='find_object':raise ValueError('Expected a supported find-object command')
         request.update(language['action']['args'])
-    now=time.monotonic();mission=FetchMission(request,state[:3],[[.85,0]],now=now,base_height_m=.105,approach_only=approach_only)
+    now=time.monotonic();mission=FetchMission(request,state[:3],[[.85,0]],now=now,base_height_m=.105,approach_only=approach_only,resources=resources)
     report={'scope':'Numerical base physics, real Rust waypoint dispatcher and frozen PF/OA/Coordinator/MPC; oracle object; position-only IK; no physical motor/servo transport.',
             'mock_manipulation':mock_manipulation,'approach_only':approach_only,'physical_fetch_verified':False,'hardware_arm_available':False,
-            'routes':[],'ticks':0,'policy_ticks':0,'minimum_clearance_m':float('inf'),
+            'routes':[],'ticks':0,'policy_ticks':0,'minimum_clearance_m':float('inf'),'resource_phases':[],
             'checkpoint_sha256':{name:item['sha256'] for name,item in bundle['components'].items()},'execution':bundle['runtime_execution']}
     report['language_request']=None if language is None else {'text':command,'action':language['action'],'input_scope':'Text input, no ASR evaluation'}
     scene=[{'object':'box','color':'yellow','world_xyz':[1.2,0,.35]},
@@ -41,6 +43,7 @@ def run(*,mock_manipulation=False,approach_only=False,command=None):
         return next(({**o,'stamp':now} for o in scene if (o['object'],o['color'])==(request['object'],request['color'])),None)
     try:
         while mission.phase not in ('complete','failed','cancelled'):
+            report['resource_phases'].append(resources.snapshot())
             mission.check(now)
             if mission.phase in ('search','approach','return'):
                 waypoint=skills.navigate_to(mission.next_goal().tolist());tasks.navigate_to(waypoint['goal'],state,circles,now=now,planner=planner)
@@ -69,15 +72,17 @@ def run(*,mock_manipulation=False,approach_only=False,command=None):
                     observed=observation()
                     if observed is None:mission.arrived(state,stamp=now,now=now)
                     else:mission.detect(observed,state=state,stamp=now,now=now)
-                else:mission.arrived(state,stamp=now,now=now)
+                else:mission.arrived(state,stamp=now,now=now,navigation_stopped=tasks.goal is None)
             elif mission.phase=='verify_target':
                 tasks.cancel()
                 report['verified_target']=mission.verify_target(observation(),state=state,stamp=now,now=now)
                 report['status']='target_reached_no_arm'
             elif mission.phase=='grasp':
-                arm=ArmKinematics.concept();target=mission.target_in_base(state,observation=observation(),stamp=now,now=now)
-                seed=np.zeros(len(arm.names));q=arm.inverse(target,seed)
-                path=arm.trajectory(seed,q,base_stationary=bool(np.linalg.norm(state[3:])<=.005))
+                tasks.cancel()
+                with resources.job('arm'):
+                    arm=ArmKinematics.concept();target=mission.target_in_base(state,observation=observation(),stamp=now,now=now)
+                    seed=np.zeros(len(arm.names));q=arm.inverse(target,seed)
+                    path=arm.trajectory(seed,q,base_stationary=bool(np.linalg.norm(state[3:])<=.005))
                 report['arm_candidate']={'positioning_dof':len(arm.names),'gripper_actuators':1,'target_base_xyz':target.tolist(),
                     'joint_target_rad':q.tolist(),'tip_error_m':float(np.linalg.norm(arm.forward(q)-target)),
                     'trajectory_samples':len(path),'position_only':True,'collision_certified':False,'executed':False}

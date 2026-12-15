@@ -49,7 +49,7 @@ def camera_source(source):
                 except subprocess.TimeoutExpired:process.kill();process.wait(timeout=3)
 
 
-def run_vision(connection,busy,idle_since,stop,source,weights,report,threads):
+def run_vision(connection,busy,idle_since,stop,source,weights,report,threads,cv_interval=None,high_allowed=None):
     """Capture submits latest frames; results drain independently at native timestamps."""
     cap=eye=stream=None;reader=None;failure=[];records=deque(maxlen=4096);frames=0;observations=0;started=None
     try:
@@ -67,17 +67,22 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report,threads):
             ok,frame=cap.read()
             if not ok:raise ValueError('Cannot read CV source')
             # Brief SSH gaps between voice jobs are not an idle high-resolution window.
-            eye=Eye(weights=weights,threads=threads,high_allowed=lambda:not busy.is_set() and time.monotonic()-idle_since.value>=1.)
+            eye=Eye(weights=weights,threads=threads,high_allowed=lambda:not busy.is_set() and time.monotonic()-idle_since.value>=1.
+                    and (high_allowed is None or high_allowed.is_set()))
             eye.warmup(frame)
             started=time.monotonic()
             def capture():
                 nonlocal frames
+                submitted=-float('inf')
                 try:
                     while not stop.is_set():
                         ok,image=cap.read()
                         if not ok:raise ValueError('CV source ended')
                         stamp=cap.metadata['receipt_monotonic'] if ros else time.monotonic()
-                        eye.submit(image,stamp);frames+=1
+                        now=time.monotonic()
+                        if cv_interval is None or now-submitted>=cv_interval.value:
+                            eye.submit(image,stamp);submitted=now
+                        frames+=1
                 except Exception as error:
                     if not stop.is_set():failure.append(str(error))
             reader=threading.Thread(target=capture,daemon=True);reader.start()
@@ -91,6 +96,7 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report,threads):
                     observation=eye._measurement(result,time.monotonic())
                     observation['boxes']=observation['boxes'].tolist()
                     observation['voice_busy']=busy.is_set();records.append(observation);observations+=1
+                    observation['resource_interval_s']=0. if cv_interval is None else cv_interval.value
                     stream.publish_detection(result,eye.detector.names)
             stop.set();reader.join(timeout=6)
             eye.close();cap.release();cap=None
@@ -116,16 +122,26 @@ def run_vision(connection,busy,idle_since,stop,source,weights,report,threads):
 
 
 class SharedVision:
-    def __init__(self,source,weights,report,*,threads=2):
+    def __init__(self,source,weights,report,*,threads=2,resources=None):
         if type(threads) is not int or not 1<=threads<=8:raise ValueError('CV threads must be1..8')
         if Path(report).exists():raise ValueError('Preserve existing CV report; choose a new path')
         Path(report).parent.mkdir(parents=True,exist_ok=True)
         context=mp.get_context('spawn');self.busy=context.Event();self.stop=context.Event();self.idle_since=context.Value('d',0.)
+        self.resources=resources;self.cv_interval=context.Value('d',0.);self.high_allowed=context.Event();self.high_allowed.set()
+        self.policy_stop=threading.Event();self.policy_thread=None;self.policy_error=None
         self.connection,child=context.Pipe(duplex=False)
-        self.process=context.Process(target=run_vision,args=(child,self.busy,self.idle_since,self.stop,source,weights,report,threads))
+        self.process=context.Process(target=run_vision,args=(child,self.busy,self.idle_since,self.stop,source,weights,report,threads,self.cv_interval,self.high_allowed))
         self.child=child
 
     def start(self):
+        if self.resources is not None:
+            self.update_policy()
+            def monitor():
+                while not self.policy_stop.wait(.5):
+                    try:self.update_policy()
+                    except Exception as error:
+                        self.policy_error=str(error);self.cv_interval.value=.5;self.high_allowed.clear();return
+            self.policy_thread=threading.Thread(target=monitor,daemon=True);self.policy_thread.start()
         self.process.start();self.child.close()
         if not self.connection.poll(70):raise RuntimeError('CV readiness deadline exceeded')
         ready=self.connection.recv()
@@ -133,11 +149,18 @@ class SharedVision:
         return ready
 
     def check(self):
+        if self.policy_error is not None:raise RuntimeError('Resource agent unavailable: '+self.policy_error)
         if self.connection.poll():
             try:message=self.connection.recv()
             except EOFError:raise RuntimeError('CV worker disconnected') from None
             raise RuntimeError(message.get('error','Unexpected CV worker reply'))
         if not self.process.is_alive():raise RuntimeError('CV worker exited')
+
+    def update_policy(self):
+        policy=self.resources.snapshot()
+        self.cv_interval.value=policy['cv_interval_s']
+        if policy['cv_high_allowed']:self.high_allowed.set()
+        else:self.high_allowed.clear()
 
     @contextmanager
     def voice_job(self):
@@ -147,6 +170,8 @@ class SharedVision:
             self.idle_since.value=time.monotonic();self.busy.clear()
 
     def close(self):
+        self.policy_stop.set()
+        if self.policy_thread is not None:self.policy_thread.join(timeout=2)
         self.stop.set();self.busy.clear()
         if self.process.pid is not None:
             self.process.join(timeout=15)

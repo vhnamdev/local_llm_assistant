@@ -102,8 +102,10 @@ class Vehicle:
     def __init__(self,bridge,enabled,log,unknown_m=.4,mount_yaw=0.):
         import torch
         from .tasks import load_motion_bundle
+        from deployment.resources import ResourceAgent
+        self.resources=ResourceAgent()
         torch.set_num_threads(1)
-        self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json')
+        self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
         self.tasks.navigation.policy_config=self.tasks.config
         self.tasks.config=replace(self.tasks.config,max_speed=.06,max_yaw_rate=.25,acceleration=.12,yaw_acceleration=.5,waypoint_radius=.06)
         self.tasks.navigation.config=self.tasks.config
@@ -123,9 +125,10 @@ class Vehicle:
             self.tasks.emergency_stop();self.owner=None;self.sent=np.zeros(3)
             try:self.bridge.request({'op':'stop'})
             except (OSError,ValueError):pass
+            self.resources.set_phase('cancelled')
 
     def status(self):
-        with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None}
+        with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None,'resources':self.resources.snapshot()}
 
     def start(self,command,owner):
         with self.lock:
@@ -136,6 +139,7 @@ class Vehicle:
                 if command.get('kind')=='move' and set(command)=={'kind','distance_m'}:self.tasks.move(command['distance_m'],state,circles)
                 elif command.get('kind')=='turn' and set(command)=={'kind','angle_rad'}:self.tasks.turn(command['angle_rad'],state,circles)
                 else:raise ValueError('Only validated metric move/turn commands are connected')
+                self.resources.set_phase('drive')
                 if self.enabled:self.bridge.request({'op':'arm'})
             except Exception:self.stop();raise
             self.owner=owner;self.error=None
@@ -161,7 +165,8 @@ class Vehicle:
                         control=state.copy();control[3:]=self.sent;computed=time.monotonic()
                         command,info=self.tasks.command(control,circles,stamp=stamp,perception_valid=True)
                         computed=time.monotonic()-computed
-                        if info['status']!='running':self.owner=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'})
+                        if info['status']!='running':
+                            self.owner=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'});self.resources.set_phase('idle')
                         else:
                             if self.enabled:self.bridge.request({'op':'velocity','command':command.tolist(),'stamp':stamp})
                             self.sent=np.asarray(command,dtype=float)
@@ -206,6 +211,7 @@ def main():
                             if len(raw)>16000:raise ValueError('Oversized task request')
                             request=json.loads(raw);op=request.get('op')
                             if op=='status':reply=vehicle.status()
+                            elif op in ('resources','resource_job'):reply=vehicle.resources.request(request,owner)
                             elif op=='stop':vehicle.stop();reply=vehicle.status()
                             elif op=='start' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner)
                             else:raise ValueError('Unknown task operation')
@@ -215,6 +221,7 @@ def main():
                 finally:
                     with vehicle.lock:
                         if vehicle.owner==owner:vehicle.stop()
+                    vehicle.resources.release(owner)
         class Server(socketserver.ThreadingUnixStreamServer):daemon_threads=True
         server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)
         def shutdown(*unused):threading.Thread(target=server.shutdown,daemon=True).start()
