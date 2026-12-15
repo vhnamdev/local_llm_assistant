@@ -47,10 +47,11 @@ def main():
     p.add_argument('--epochs',type=int,default=12);p.add_argument('--steps',type=int,default=256)
     p.add_argument('--batch-size',type=int,default=8);p.add_argument('--lr',type=float,default=2e-4)
     p.add_argument('--device',choices=('cpu','cuda'),default='cuda')
+    p.add_argument('--teacher-weight',type=float,default=2.,help='Legacy KL weight at temperature 2')
     p.add_argument('--adapter',action='store_true',help='Train small adapters and new token rows; preserve the frozen base exactly')
     a=p.parse_args()
     if a.out.exists():p.error('Choose a new run directory')
-    if min(a.epochs,a.steps,a.batch_size)<1 or not math.isfinite(a.lr) or a.lr<=0:p.error('Invalid training settings')
+    if min(a.epochs,a.steps,a.batch_size)<1 or not math.isfinite(a.lr) or a.lr<=0 or not math.isfinite(a.teacher_weight) or a.teacher_weight<0:p.error('Invalid training settings')
     random.seed(42);torch.manual_seed(42);torch.set_num_threads(2);device=torch.device(a.device)
     if device.type=='cuda':torch.cuda.set_per_process_memory_fraction(.13)
     meta=json.loads((a.data/'metadata.json').read_text());assert meta['contract']==CONTRACT
@@ -99,7 +100,7 @@ def main():
         else:kind='legacy_semantic' if row.get('legacy_semantic') else 'legacy_template'
         return kind,row['target']['skill']
     counts=Counter(map(group,train));skills=Counter(kind for kind,skill in counts)
-    masses={'new_target':.44,'new_reject':.16,'legacy_semantic':.10,'legacy_template':.30}
+    masses={'new_target':.25,'new_reject':.15,'legacy_semantic':.35,'legacy_template':.25}
     weights=[masses[group(r)[0]]/skills[group(r)[0]]/counts[group(r)] for r in train]
     sampler=WeightedRandomSampler(weights,a.steps*a.batch_size,replacement=True,generator=torch.Generator().manual_seed(43))
     records=InstructionDataset(a.data/'train.pt')
@@ -124,7 +125,7 @@ def main():
       'init_sha256':digest(a.init),'metadata_sha256':digest(a.data/'metadata.json'),'parameters':parameters,'brain_parameters_with_reserved_decision':parameters+77736,
       'selection':'Research: >=80% positive-task exact coverage first, then minimum validation safety errors and mean macro/exact. This is not a production acceptance gate.',
       'source_sha256':{str(path.relative_to(ROOT)):digest(path) for path in (Path(__file__),ROOT/'data/intent_vnext.py',ROOT/'data/action_codec_v3.py',ROOT/'evaluation/action_metrics_v3.py',ROOT/'model/intent_adapter.py')},
-      'distillation':'Base frozen; no teacher needed' if a.adapter else 'Frozen legacy teacher, temperature2, weight2, only legacy training replay action positions; teacher not deployed.',
+      'distillation':'Base frozen; no teacher needed' if a.adapter else f'Frozen legacy teacher, temperature2, weight{a.teacher_weight}, only legacy training replay action positions; teacher not deployed.',
       'trainable_parameters':sum(p.numel() for p in model.parameters() if p.requires_grad),
       'adapter_scope':'Three scene/rejection intents only; legacy requests use the frozen base. Routing must be evaluated separately.' if a.adapter else None,
       'sampling_group_mass':masses,
@@ -149,7 +150,7 @@ def main():
                     with torch.no_grad():targets=teacher(new_to_old[x[legacy]]).float()
                     mask=y[legacy].ne(-100)
                     student=F.log_softmax(logits[legacy][mask].float()/2,dim=-1).index_select(1,old_to_new)
-                    loss=loss+8*F.kl_div(student,F.softmax(targets[mask]/2,dim=-1),reduction='batchmean')
+                    loss=loss+(a.teacher_weight*4)*F.kl_div(student,F.softmax(targets[mask]/2,dim=-1),reduction='batchmean')
             if not torch.isfinite(loss):raise RuntimeError('Nonfinite loss')
             loss.backward();torch.nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step();schedule.step();losses.append(float(loss.detach()))
             if step%64==0:print(json.dumps({'event':'step','epoch':epoch,'step':step,'loss':sum(losses[-64:])/len(losses[-64:])}),flush=True)

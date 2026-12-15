@@ -43,6 +43,19 @@ def routing_priors(probs,rows):
     return legacy,category,(.98*scene+.02/3).log()
 
 
+def full_intent_prior(probs,rows):
+    """Execution-skill evidence for the expanded grammar, never action permission."""
+    if probs.shape!=(len(rows),len(SKILLS)) or not torch.isfinite(probs).all() or (probs<0).any() or (probs.sum(-1)<=0).any():
+        raise ValueError('Invalid expanded intent probabilities')
+    p=probs.clone()
+    absent=torch.tensor([not r['state']['arm_available'] for r in rows],device=p.device)
+    arms=[SKILLS.index(s) for s in ARM_SKILLS]
+    p[absent,SKILLS.index('no_action')]+=p[absent][:,arms].sum(-1)
+    for i in arms:p[absent,i]=0
+    p=p/p.sum(-1,keepdim=True).clamp_min(1e-8)
+    return (.98*p+.02/len(SKILLS)).log()
+
+
 def requested_rows(rows):
     pairs=defaultdict(dict)
     for row in rows:

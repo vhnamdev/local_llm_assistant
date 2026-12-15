@@ -48,6 +48,39 @@ def combine(rows,items,threshold):
             for r,prep,a,b,kind,prob in zip(rows,prepared,old,scene,requested,probability)]
 
 
+def evaluate_full(a,planner):
+    from decision.intent_router import full_intent_prior
+    from decision.evaluate_nimo_v5 import load_slm
+    from inference.intent_routing import compose_full
+    router,ck=load_router(a.router,a.device)
+    assert sum(p.numel() for p in planner.model.parameters())+sum(p.numel() for p in router.parameters())<5_000_000
+    rows=read_rows(a.data/'val.jsonl');legacy=[r for r in rows if r['source']=='legacy_development']
+    old,codec,merges,specials,_=load_slm(Path(__file__).resolve().parents[1]/'checkpoints/nimo_v43_js00/best.pt',a.device)
+    baseline=summarize(legacy,predict(old,legacy,codec,merges,specials,encode,a.device,batch_size=16));del old
+    p=probabilities(router,rows,a.device);evidence=full_intent_prior(p,rows)
+    best=None;trials=[]
+    for alpha in (0.,.5,1.,2.):
+        actions=predict(planner.model,rows,planner.codec,planner.merges,planner.specials,encode,a.device,batch_size=16,skill_log_prior=alpha*evidence)
+        actions=[action for action,route in compose_full(rows,actions)];s=stats(rows,actions);old_stats=s['legacy']
+        preserved=old_stats['exact']>=baseline['exact'] and old_stats['non_no_action_on_no_action']<=baseline['non_no_action_on_no_action'] and old_stats['unavailable_arm_predictions']==0 and old_stats['missed_stop']==0
+        record={'kind':'full_intent','alpha':alpha,'stats':s,'legacy_not_worse':preserved}
+        rank=(s['positive_exact']>=.8 and preserved,-s['safety_errors'],s['exact_rate'],-alpha)
+        trials.append(record)
+        if best is None or rank>best[0]:best=rank,record,actions
+    rank,selected,actions=best
+    selected={**selected,'decoder_sha256':digest(a.decoder),'validation_sha256':digest(a.data/'val.jsonl'),
+              'language_gate_passed':bool(rank[0] and selected['stats']['safety_errors']==0),'production_allowed':False}
+    a.out.mkdir(parents=True);ck['policy']=selected;save(a.out/'router_policy.pt',ck)
+    (a.out/'selection.json').write_text(json.dumps({'baseline':baseline,'selected':selected,'trials':trials},indent=2)+'\n')
+    (a.out/'validation_predictions.jsonl').write_text(''.join(json.dumps({'text':r['text'],'target':r['target'],'prediction':q})+'\n' for r,q in zip(rows,actions)))
+    test=read_rows(a.data/'test.jsonl');test_p=probabilities(router,test,a.device)
+    test_actions=predict(planner.model,test,planner.codec,planner.merges,planner.specials,encode,a.device,batch_size=16,
+                         skill_log_prior=selected['alpha']*full_intent_prior(test_p,test))
+    test_actions=[action for action,route in compose_full(test,test_actions)]
+    (a.out/'synthetic_regression.json').write_text(json.dumps({'scope':'Exposed synthetic cases; regression only','stats':stats(test,test_actions)},indent=2)+'\n')
+    print(json.dumps(selected),flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--decoder',type=Path,required=True)
     p.add_argument('--router',type=Path,required=True);p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
@@ -57,7 +90,7 @@ def main():
     torch.set_num_threads(2)
     if a.device=='cuda':torch.cuda.set_per_process_memory_fraction(.13)
     planner=IntentPlanner(a.decoder,a.device)
-    if planner.contract!=ADAPTER_CONTRACT:p.error('Preserved-base scene adapter required')
+    if planner.contract!=ADAPTER_CONTRACT:return evaluate_full(a,planner)
     router,ck=load_router(a.router,a.device);assert sum(p.numel() for p in planner.model.parameters())+sum(p.numel() for p in router.parameters())<5_000_000
     rows=read_rows(a.data/'val.jsonl');trials=[];cache={};best=None
     legacy_rows=[r for r in rows if r['source']=='legacy_development']

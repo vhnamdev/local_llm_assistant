@@ -352,9 +352,10 @@ acknowledgements. It does not use live ASR/CV or connect to hardware motors.
 
 ## Natural-language intent research (PC preview)
 
-The isolated vNext pipeline trains object/colour/position intents and preserves
-the original SLM in a frozen branch. The combined candidate and router remain
-below 5M parameters. Candidate routing still causes legacy regressions and false
+The isolated vNext pipeline trains object/colour/position intents with either
+a frozen-base adapter or a separate full-SLM candidate. Decision is retrained
+first, then SLM; the full candidate uses a soft Decision prior. Both alternatives
+remain below 5M parameters. Candidate routing still causes legacy regressions and false
 activations: it has **not passed promotion** and is not deployed on the robot.
 
 With the local research checkpoints available:
@@ -370,8 +371,8 @@ This produces an approach-object intent with `color=blue`, together with
 `motion_allowed=false`. Optional `--image PATH` previews colour selection in a
 recorded image; it provides neither a fresh metric target nor motor access.
 Shapes, sizes, relations and owner-relative compound commands need a further
-contract revision. Training entry points are `training.train_intent_vnext` and
-`training.train_intent_router`; `evaluation.evaluate_intent_routing` selects on
+contract revision. Train Decision first with `training.train_intent_router`, then SLM with
+`training.train_intent_vnext` (`--teacher-weight` controls legacy distillation); `evaluation.evaluate_intent_routing` selects on
 validation and reports exposed synthetic regression. Data, weights and detailed
 local reports are excluded from Git.
 

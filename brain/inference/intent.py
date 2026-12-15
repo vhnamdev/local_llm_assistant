@@ -34,11 +34,11 @@ class IntentPlanner:
         self.model=self.model.to(self.device).eval()
         self.router=None;self.policy=None;self.last_route='scene_raw'
         if router_checkpoint is not None:
-            if self.contract!=ADAPTER_CONTRACT:raise ValueError('Routing requires the preserved-base scene adapter')
             from decision.intent_router import load_router
             self.router,router_ck=load_router(router_checkpoint,self.device)
             self.policy=router_ck.get('policy')
             if not self.policy or self.policy.get('decoder_sha256')!=digest(Path(checkpoint)):raise ValueError('Missing or mismatched routing selection policy')
+            if (self.policy.get('kind')=='full_intent')!=(self.contract==CONTRACT):raise ValueError('Routing policy architecture mismatch')
             if sum(p.numel() for p in self.model.parameters())+sum(p.numel() for p in self.router.parameters())>=5_000_000:raise ValueError('Combined brain budget exceeded')
 
     def predict(self,text,arm_available=False):
@@ -53,6 +53,13 @@ class IntentPlanner:
         from inference.command_input import compact_command
         from inference.intent_routing import choose,reject
         p=probabilities(self.router,rows,self.device);prior,category,scene_prior=routing_priors(p,rows)
+        if self.contract==CONTRACT:
+            from decision.intent_router import full_intent_prior
+            from inference.intent_routing import compose_full
+            actions=predict(self.model,rows,self.codec,self.merges,self.specials,encode,self.device,batch_size=1,
+                            skill_log_prior=self.policy['alpha']*full_intent_prior(p,rows))
+            result,self.last_route=compose_full(rows,actions)[0]
+            return result
         prep=compact_command(rows[0]['text']);old_rows=[{**rows[0],'text':prep['text'] or rows[0]['text']}]
         old=guided_predict(self.model.base,old_rows,ActionCodec(259,self.specials['<EOS>']),self.merges,self.specials,self.device,
                            prior,category,alpha=self.policy['legacy_alpha'],batch_size=1)[0]

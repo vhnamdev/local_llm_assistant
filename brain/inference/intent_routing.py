@@ -25,3 +25,10 @@ def execution_check(prepared,action):
     metric=action['skill'] in ('move','turn')
     return {'allowed':False,'reason':'research_preview_only',
             'metric_consistent':action==prepared['expected_action'] if metric else None}
+
+
+def compose_full(rows,actions):
+    """Decision supplies a soft token prior; never overwrite the full decoder's intent."""
+    from inference.command_input import compact_command
+    return [choose(compact_command(row['text']),action,action,action['skill'],1.,0.,row['state']['arm_available'])
+            for row,action in zip(rows,actions)]
