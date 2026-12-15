@@ -32,6 +32,20 @@ def legacy_distillation(logits,teacher_logits,legacy):
                     F.softmax(teacher_logits[legacy]/2,-1),reduction='batchmean')*4
 
 
+def sampling_weights(train):
+    def group(row):
+        if row.get('curriculum')=='contrast_v2':return 'contrast'
+        if row.get('curriculum')=='hard_cases_v1':return 'hard_stop' if SKILLS[row['label']]=='stop' else 'hard_reject' if SKILLS[row['label']]=='no_action' else 'hard_other'
+        if row.get('curriculum'):return 'curriculum'
+        if row.get('family','').startswith('owner_development/'):return 'anchor'
+        if row['source']=='synthetic':return 'negative' if SKILLS[row['label']]=='no_action' else 'new'
+        return 'semantic' if row['legacy_semantic'] else 'template'
+    masses={'semantic':.15,'template':.05,'new':.05,'negative':.05,'curriculum':.10,'anchor':.05,'hard_stop':.05,'hard_reject':.10,'hard_other':.05,'contrast':.35}
+    counts=Counter((group(r),r['label']) for r in train)
+    skills=Counter(g for g,label in counts)
+    return [masses[group(r)]/skills[group(r)]/counts[group(r),r['label']] for r in train],masses
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--data',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True);p.add_argument('--epochs',type=int,default=16)
@@ -56,17 +70,7 @@ def main():
         teacher=resumed.to(device).eval().requires_grad_(False);del resumed
     model=model.to(device);del original,state
     train=requested_rows(read_rows(a.data/'train.jsonl'));val=requested_rows(read_rows(a.data/'val.jsonl'))
-    def group(row):
-        if row.get('curriculum')=='contrast_v2':return 'contrast'
-        if row.get('curriculum')=='hard_cases_v1':return 'hard_stop' if SKILLS[row['label']]=='stop' else 'hard_reject' if SKILLS[row['label']]=='no_action' else 'hard_other'
-        if row.get('curriculum'):return 'curriculum'
-        if row.get('family','').startswith('owner_development/'):return 'anchor'
-        if row['source']=='synthetic':return 'negative' if SKILLS[row['label']]=='no_action' else 'new'
-        return 'semantic' if row['legacy_semantic'] else 'template'
-    masses={'semantic':.15,'template':.05,'new':.05,'negative':.05,'curriculum':.10,'anchor':.05,'hard_stop':.05,'hard_reject':.10,'hard_other':.05,'contrast':.35}
-    counts=Counter((group(r),r['label']) for r in train)
-    skills=Counter(g for g,label in counts)
-    weights=[masses[group(r)]/skills[group(r)]/counts[group(r),r['label']] for r in train]
+    weights,masses=sampling_weights(train)
     dataset=[(bytes_ids(r['text']),r['label'],r['source']=='legacy_development') for r in train]
     def collate(batch):
         ids,lengths=pad([x for x,y,old in batch]);return ids,lengths,torch.tensor([y for x,y,old in batch]),torch.tensor([old for x,y,old in batch])

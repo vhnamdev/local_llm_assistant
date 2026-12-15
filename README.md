@@ -409,6 +409,20 @@ initialization model, including all 18 labels, to reduce old-skill forgetting.
 The reviewed-data experiments remain rejected; see local reports for measured
 tradeoffs rather than treating added examples as an accepted robot capability.
 
+The PC-only `training.experiment_two_stage` trial compares the flat Decision
+with a shared-encoder binary gate followed by conditional action classification.
+It uses matched sampling, initialization, optimizer and training budgets; selects
+both checkpoints on validation before scoring exposed regression cases. The
+extra gate adds 65 parameters. Its checkpoint format is intentionally separate
+from the runtime router; it cannot authorize execution or replace deployed
+weights. The binary target means a supported immediate intent versus a schema
+rejection, including unsupported requests; it is not a separate conversation
+model. Run from `brain/` with `python -m training.experiment_two_stage --help`.
+The first matched pilot was rejected: on the same exposed 500-case contrast
+regression, parent/two-stage Decision intent accuracy was 325/318, false commands
+50/54 and missed stops 6/3. These are intent tags, not full SLM action scores.
+No new SLM training or robot deployment followed that result.
+
 Targeted continuation data can be prepared with
 `data.generators.expand_intent_hard_cases`. Both training entry points accept
 `--init` to continue compatible checkpoint weights with a fresh optimizer;
