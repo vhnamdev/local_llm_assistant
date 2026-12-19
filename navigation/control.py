@@ -85,9 +85,18 @@ class ShootingMPC:
                 delta = route.points[np.minimum(indices, len(route.points)-1)] - positions
                 lengths = np.linalg.norm(delta, axis=1)
                 world_target[1:-1] = delta[1:-1] * (cfg.max_speed / np.maximum(lengths[1:-1], cfg.waypoint_radius))[:, None]
+            # Speed every alternative can still brake from before the final goal: keeps slow candidates near the target.
+            speeds = np.linalg.norm(world_target[1:-1], axis=1)
+            # Largest v with v*T + v^2/(2a) <= d (core stopping-distance model, T = sensor_timeout latency);
+            # half the waypoint radius is left for the precision servo, which finishes inside it.
+            room = np.maximum(np.linalg.norm(route.points[-1] - positions, axis=1) - .5 * cfg.waypoint_radius, 0.)
+            T = cfg.sensor_timeout
+            brake = cfg.acceleration * (np.sqrt(T * T + 2 * room / cfg.acceleration) - T)
+            world_target[1:-1] *= np.minimum(1., brake[1:-1] / np.maximum(speeds, 1e-12))[:, None]
             body_target = np.column_stack((c * world_target[:, 0] + s * world_target[:, 1],
                                            -s * world_target[:, 0] + c * world_target[:, 1]))
-            body_target[0] = reference[:2]
+            # The RL-tracking candidate obeys the same braking speed as the alternatives.
+            body_target[0] = reference[:2] * min(1., brake[0] / max(float(np.linalg.norm(reference[:2])), 1e-12))
             body_target[indices == len(route.points)] = 0.
             delta_v = body_target - velocity
             lengths = np.linalg.norm(delta_v, axis=1)

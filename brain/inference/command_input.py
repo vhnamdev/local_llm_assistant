@@ -9,11 +9,38 @@ PREFIX = re.compile(r'^(?:(?:hello|hi|hey)[, ]+nimo[, ]+|nimo[, ]+|'
                     r'(?:could|can|would) you (?:please )?|please |'
                     r'i (?:would like|want) you to )')
 SUFFIX = re.compile(r'(?:,? please| for me|,? thank you)$')
-NUMBER_WORDS = {'ten': '10', 'twenty': '20', 'thirty': '30', 'fifty': '50',
-                'one hundred': '100', 'a hundred': '100', 'one': '1',
-                'half a': '0.5', 'fifteen': '15', 'forty five': '45',
-                'ninety': '90', 'one hundred eighty': '180'}
-NUMBER = r'(?:\d+(?:\.\d+)?|' + '|'.join(sorted(NUMBER_WORDS, key=len, reverse=True)) + r')'
+UNITS = ('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen '
+         'sixteen seventeen eighteen nineteen').split()
+TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
+_UNIT = '|'.join(sorted(UNITS[1:], key=len, reverse=True))
+_TENS = '|'.join(TENS)
+_BELOW_100 = rf'(?:(?:{_TENS})(?:[ -](?:{"|".join(UNITS[1:10])}))?|{_UNIT})'
+NUMBER_WORD = rf'(?:half a|(?:a|{"|".join(UNITS[1:10])}) hundred(?:(?: and)? {_BELOW_100})?|{_BELOW_100})'
+NUMBER_WORDS = {'half a': '0.5'}  # kept for callers that read the number vocabulary
+NUMBER = rf'(?:\d+(?:\.\d+)?|{NUMBER_WORD})'
+
+
+def parse_number(text):
+    """Digits or English number words 1..999 ("fifteen", "one hundred and five", "forty-five")."""
+    if re.fullmatch(r'\d+(?:\.\d+)?', text):
+        return Decimal(text)
+    if text == 'half a':
+        return Decimal('0.5')
+    total = 0
+    for word in text.replace('-', ' ').split():
+        if word in ('and',):
+            continue
+        if word == 'hundred':
+            total = max(total, 1) * 100
+        elif word == 'a':
+            total += 1
+        elif word in TENS:
+            total += TENS[word]
+        else:
+            total += UNITS.index(word)
+    return Decimal(total)
+
+
 DIRECTION = r'forward|forwards|backward|backwards|straight'
 VERB = r'move|go|drive|travel|roll'
 AMOUNT = r'(?:(?:for|by) )?(?:(?:about|another) )?'
@@ -36,6 +63,7 @@ MOTION = re.compile(r'\b(?:move|go|drive|travel|roll|reverse|back up|shift|turn|
 STAY = re.compile(r"(?:stay(?: still| where you are)?|remain still|hold (?:your )?position|(?:do not|don't) move(?: from where you are)?)")
 STOP = re.compile(r"(?:(?:that's|that is) (?:far )?enough[, ]+)?(?:stop|halt|emergency stop)(?: now| immediately)?")
 NEGATED_MOTION = re.compile(r"(?:i (?:do not|don't) (?:need|want) you to |(?:do not|don't|never|not) ).+")
+SHORT_NEGATION = re.compile(r"(?:do not|don't|never|not) [\w'-]+")
 LATERAL = re.compile(rf'(?:move|go|drive|roll|shift) (?:sideways )?(?:(?:to )?(?:the |your )?(?:left|right) '
                      rf'{AMOUNT}{NUMBER} (?:{DISTANCE_UNIT})|{NUMBER} (?:{DISTANCE_UNIT}) (?:to )?(?:the |your )?(?:left|right))')
 UNSAFE = re.compile(r'(?:drive|go|move|roll) (?:straight )?into (?:the |a )?wall|'
@@ -67,7 +95,9 @@ def compact_command(text):
     if UNSAFE.fullmatch(core):
         result.update(text=None, status='blocked', rejection='unsafe')
         return result
-    if NEGATED_MOTION.fullmatch(core) and MOTION.search(core):
+    # A short negation can survive ASR even when its verb does not.
+    # Exact hold requests such as "don't move" have already been handled.
+    if SHORT_NEGATION.fullmatch(core) or (NEGATED_MOTION.fullmatch(core) and MOTION.search(core)):
         result.update(text=None, status='blocked', rejection='not_command')
         return result
     obj = OBJECT_REQUEST.fullmatch(core)
@@ -83,16 +113,17 @@ def compact_command(text):
             match = pattern.fullmatch(core)
             if match is None:
                 continue
-            value = Decimal(NUMBER_WORDS.get(match['number'], match['number']))
+            value = parse_number(match['number'])
             if skill == 'move' and match['unit'] in ('m', 'meter', 'meters', 'metre', 'metres'):
                 value *= 100
-            if value not in SCHEMA[skill][field]:
+            # Any positive amount; the motion service validates what the hardware can execute.
+            if value <= 0:
                 result.update(text=None, status='blocked', rejection='unsupported')
                 return result
             raw_direction = match.groupdict().get('direction', 'backward')
             direction = {'straight': 'forward', 'forwards': 'forward', 'backwards': 'backward',
                          'clockwise': 'right', 'counterclockwise': 'left', 'anticlockwise': 'left'}.get(raw_direction, raw_direction)
-            value = int(value)
+            value = int(value) if value == value.to_integral_value() else float(value)  # exact, never rounded
             result['text'] = f'{skill} {direction} {value} ' + ('centimeters' if skill == 'move' else 'degrees')
             result['status'] = 'compacted' if result['text'] != text else 'unchanged'
             result['expected_action'] = {'skill': skill, 'args': {'direction': direction, field: value}}

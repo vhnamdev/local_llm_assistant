@@ -45,12 +45,10 @@ class NavigationController:
         started = time.monotonic()
         if self.estop or self.route is None:
             return np.zeros(3), {'reason': 'estop' if self.estop else 'idle'}
-        if started >= self.deadline:
-            return self.cancel(), {'reason': 'task_timeout'}
         try:
             now = started if now is None else float(now)
             stamp = float(stamp)
-            if not np.isfinite([stamp, now]).all() or not 0 <= now - stamp <= self.config.sensor_timeout or perception_valid is not True:
+            if not np.isfinite([stamp, now]).all() or perception_valid is not True:
                 return np.zeros(3), {'reason': 'stale_or_invalid_perception'}
             state = vector(state, 6, 'state')
             circles = obstacles(circles)
@@ -74,11 +72,6 @@ class NavigationController:
                 proposed, control_info = self.control.refine(proposed,state,route,circles,self.config)
             if self.estop or self.route is not route:
                 return np.zeros(3), {'reason': 'cancelled_during_inference'}
-            finished = time.monotonic()
-            if finished >= self.deadline:
-                return self.cancel(), {'reason': 'task_timeout'}
-            if now + finished - started - stamp > self.config.sensor_timeout:
-                return np.zeros(3), {'reason': 'inference_deadline'}
             command, reason = protect(proposed, state, circles, self.config)
             return command, {'reason': reason, 'waypoint_index': route.index,
                              'path': pf.tolist(), 'avoidance': oa.tolist(), 'authority': weights.tolist(),

@@ -466,3 +466,25 @@ implementation is no longer maintained here.
 Only this root README and the latest JSON results are published as project
 documentation. Detailed project status, goals, historical reports, test suites,
 datasets, and experiment output remain local and are ignored by Git.
+
+## Stationary pointing preview
+
+From the project root, install the optional dependencies in a Python 3.10 or 3.11 environment with `python -m pip install -r eye/requirements-pointing.txt`. The preview uses the local Eye INT8 and English Zipformer assets. For a webcam and default microphone, run the following command, hold the pointing pose and say “go there” when prompted.
+
+```bash
+python -m eye.pointing --camera 0 --output eye/runs/my_pointing_trial
+```
+
+For replay, replace `--camera 0` with `--image scene.jpg --wav command.wav` using a paired frame and mono PCM16 16 kHz recording. Choose a new output directory for each trial. Inspect `preview.jpg` and `result.json` for the transcript, detected boxes, image-plane pointing ray, selected target or clarification. Clarifications are displayed as text. This standalone preview makes no motor requests.
+
+## Voice-only mission simulation
+
+From the project root, run `PYTHONPATH=brain:. python -m navigation.voice_mission --text 'Turn left, then go to the blue object.'`. Use `--wav request.wav` instead of `--text` for local Zipformer speech input. This uses the existing control campaign bundle and a simulated scene with known object colours and positions. The JSON report includes the ordered steps, pose and visible matches after turning. An unspecified turn defaults to 90 degrees in this demo.
+
+The optional trained planner reuses the frozen V5 Decision encoder for short turn/approach paraphrases. To reproduce the CPU study in a new directory, run `PYTHONPATH=brain:. python -m training.train_mission_adapter /tmp/nimo-mission-study --require-command-opener` in the training environment with scikit-learn installed. Use the resulting checkpoint in the simulator:
+
+```bash
+PYTHONPATH=brain:. python -m navigation.voice_mission --planner-checkpoint /tmp/nimo-mission-study/adapter.pt --text 'Swivel to your left then get close to that blue object'
+```
+
+Supply `--wav` in place of `--text` for Zipformer input. For a turn followed by an approach, `--post-turn-image scene.jpg` replays an explicitly paired frame with Eye after the simulated turn. One colour match stops at `needs_metric_range`; multiple matches request clarification. Without an image, the simulator uses its oracle scene.

@@ -1,0 +1,4 @@
+-r requirements.txt
+-r ../ear/requirements-zipformer.txt
+mediapipe==0.10.21
+sounddevice

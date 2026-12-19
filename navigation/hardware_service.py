@@ -17,6 +17,7 @@ from .hardware_io import BRIDGE,SERVICE,JsonClient,feedback
 ROOT=Path(__file__).resolve().parents[1]
 # vendor processes that write motor commands; stopped during NIMO motor ownership, restored after
 VENDOR_MOTOR_WRITERS=('/controller/odom_publisher','/app/hand_gesture')
+RETRYABLE_FEEDBACK={'Stale/future LiDAR or RF2O sample','Velocity lease expired','Velocity command sample expired'}
 SETUP='source /opt/ros/humble/setup.bash && source /home/ubuntu/third_party_ros2/third_party_ws/install/setup.bash && source /home/ubuntu/ros2_ws/install/setup.bash && export PYTHONPATH=/home/ubuntu/shared/nimo_motion:$PYTHONPATH && export MACHINE_TYPE=MentorPi_Mecanum && '
 
 
@@ -107,7 +108,7 @@ class Vehicle:
         torch.set_num_threads(1)
         self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
         self.tasks.navigation.policy_config=self.tasks.config
-        self.tasks.config=replace(self.tasks.config,max_speed=.06,max_yaw_rate=.25,acceleration=.12,yaw_acceleration=.5,waypoint_radius=.06)
+        self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06)
         self.tasks.navigation.config=self.tasks.config
         # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
         navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
@@ -118,31 +119,69 @@ class Vehicle:
         self.last={};self.error=None;self.stopping=threading.Event()
         self.sent=np.zeros(3)  # last body-velocity command given to the motor board
         self.processed=None  # stamp of the last sample the controller used
+        self.sensor_interruption=None
+        self.active_command=None
+        self.stop_reason=None
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
 
-    def stop(self):
+    def stop(self, *, reason=None):
         with self.lock:
+            self.stop_reason=reason
+            self.sensor_interruption=(self.owner,self.active_command,self.tasks.goal.copy()) if (
+                reason in RETRYABLE_FEEDBACK and self.owner is not None and self.tasks.goal is not None) else None
+            self.active_command=None
             self.tasks.emergency_stop();self.owner=None;self.sent=np.zeros(3)
             try:self.bridge.request({'op':'stop'})
             except (OSError,ValueError):pass
             self.resources.set_phase('cancelled')
 
     def status(self):
-        with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None,'resources':self.resources.snapshot()}
+        with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None,'resources':self.resources.snapshot(),
+                               'sensor_interrupted':self.sensor_interruption is not None,'stop_reason':self.stop_reason}
 
-    def start(self,command,owner):
+    def start(self,command,owner,*,resume_sensor=False):
         with self.lock:
             if self.owner is not None:raise ValueError('Another command owns the active task; stop it first')
+            interrupted=self.sensor_interruption
+            if resume_sensor and (not interrupted or interrupted[:2]!=(owner,command)
+                                  or command.get('kind') not in ('navigate_to','turn')):
+                raise ValueError('Sensor interruption cannot be resumed by this request')
             raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw)
             self.tasks.clear_emergency_stop()
             try:
                 if command.get('kind')=='move' and set(command)=={'kind','distance_m'}:self.tasks.move(command['distance_m'],state,circles)
-                elif command.get('kind')=='turn' and set(command)=={'kind','angle_rad'}:self.tasks.turn(command['angle_rad'],state,circles)
-                else:raise ValueError('Only validated metric move/turn commands are connected')
+                elif command.get('kind')=='turn' and set(command)=={'kind','angle_rad'}:
+                    angle=command['angle_rad']
+                    if resume_sensor:
+                        goal=interrupted[2]
+                        if np.linalg.norm(goal[:2]-state[:2])>.03:
+                            raise ValueError('Robot moved away from the interrupted turn position')
+                        angle=math.remainder(goal[2]-state[2],2*math.pi)
+                        if abs(angle)<=self.tasks.yaw_tolerance:
+                            self.tasks.status=self.tasks.phase='complete'
+                            self.sensor_interruption=None;self.stop_reason=None
+                            return self.status()
+                    self.tasks.turn(angle,state,circles)
+                elif command.get('kind')=='navigate_to' and set(command) in ({'kind','goal'},{'kind','goal','stop_short'}) and command.get('stop_short',True) is True:
+                    from inference.rust_skills import RustSkills
+                    from .route_planner import RoutePlanner
+                    cfg=self.tasks.config
+                    goal=np.asarray(RustSkills().navigate_to(command['goal'])['goal'])
+                    planner=RoutePlanner([-5.,-5.,5.,5.],radius=cfg.robot_radius,margin=cfg.margin+self.tasks.position_tolerance)
+                    if 'stop_short' in command and not planner.clear(state[:2],goal,circles):
+                        # Approach goals sit beside the target, whose own LiDAR returns block the endpoint:
+                        # keep the longest clear part of the same straight segment (same footprint and margin).
+                        start=state[:2]
+                        goal=next((p for p in (start+f*(goal-start) for f in np.arange(1.,0.,-.01)) if planner.clear(start,p,circles)),start)
+                        if np.linalg.norm(goal-start)<.02:raise ValueError('No clear approach progress left')
+                    if not planner.clear(state[:2],goal,circles):
+                        raise ValueError('Direct waypoint is blocked or outside the navigation map')
+                    self.tasks.navigate_to(goal,state,circles,planner=planner)
+                else:raise ValueError('Expected a validated metric move, turn or waypoint')
                 self.resources.set_phase('drive')
                 if self.enabled:self.bridge.request({'op':'arm'})
             except Exception:self.stop();raise
-            self.owner=owner;self.error=None
+            self.owner=owner;self.error=None;self.sensor_interruption=None;self.active_command=command;self.stop_reason=None
             return self.status()
 
     def loop(self):
@@ -166,7 +205,7 @@ class Vehicle:
                         command,info=self.tasks.command(control,circles,stamp=stamp,perception_valid=True)
                         computed=time.monotonic()-computed
                         if info['status']!='running':
-                            self.owner=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'});self.resources.set_phase('idle')
+                            self.owner=None;self.active_command=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'});self.resources.set_phase('idle')
                         else:
                             if self.enabled:self.bridge.request({'op':'velocity','command':command.tolist(),'stamp':stamp})
                             self.sent=np.asarray(command,dtype=float)
@@ -176,7 +215,7 @@ class Vehicle:
                     if self.owner is not None:
                         # status clears error once idle, so keep the stop cause in the trace
                         self.log.write(json.dumps({'time':time.monotonic(),'stop_error':str(error)})+'\n');self.log.flush()
-                        self.stop()
+                        self.stop(reason=str(error))
             self.stopping.wait(max(.001,.025-(time.monotonic()-started)))
 
     def close(self):self.stopping.set();self.stop();self.thread.join(3)
@@ -214,6 +253,7 @@ def main():
                             elif op in ('resources','resource_job'):reply=vehicle.resources.request(request,owner)
                             elif op=='stop':vehicle.stop();reply=vehicle.status()
                             elif op=='start' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner)
+                            elif op=='resume_sensor' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner,resume_sensor=True)
                             else:raise ValueError('Unknown task operation')
                             result={'ok':True,**reply}
                         except Exception as error:result={'ok':False,'error':str(error)}
@@ -221,6 +261,7 @@ def main():
                 finally:
                     with vehicle.lock:
                         if vehicle.owner==owner:vehicle.stop()
+                        if vehicle.sensor_interruption and vehicle.sensor_interruption[0]==owner:vehicle.sensor_interruption=None
                     vehicle.resources.release(owner)
         class Server(socketserver.ThreadingUnixStreamServer):daemon_threads=True
         server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)

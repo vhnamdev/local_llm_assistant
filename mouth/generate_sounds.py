@@ -20,6 +20,7 @@ PATTERNS={
     'failure':[(370,270,.16),(240,160,.22)],
     'warning':[(850,900,.11),(620,650,.11),(850,900,.11)],
     'thinking':[(310,360,.10),(340,320,.13)],
+    'unsure':[(300,265,.30),(270,385,.20)],  # "hmm… hm?": low wavering hum, then a short rising question
 }
 
 

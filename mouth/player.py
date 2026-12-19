@@ -6,7 +6,7 @@ import time
 import wave
 
 SOUNDS=Path(__file__).parent/'sounds'
-NAMES=frozenset(('greeting','happy','gentle','curious','sad','angry','sleepy','surprised','success','failure','warning','thinking'))
+NAMES=frozenset(('greeting','happy','gentle','curious','sad','angry','sleepy','surprised','success','failure','warning','thinking','unsure'))
 
 
 class WavMouth:

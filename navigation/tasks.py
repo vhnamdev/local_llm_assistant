@@ -54,8 +54,12 @@ class MotionTasks:
             raise ValueError('Emergency stop is latched; explicit clear is required')
         circles = obstacles(circles)
         target_state = np.r_[goal[:2],0.,0.,0.,0.]
-        if clearance(target_state,circles,self.config) <= self.config.margin+self.position_tolerance:
-            raise ValueError('Requested endpoint is blocked or lacks footprint clearance')
+        gap=clearance(target_state,circles,self.config)
+        if gap <= self.config.margin+self.position_tolerance:
+            i=int(np.argmin(np.linalg.norm(circles[:,:2]-goal[:2],axis=1)-circles[:,2]));offset=circles[i,:2]-state[:2]
+            bearing=math.degrees(math.remainder(math.atan2(offset[1],offset[0])-state[2],2*math.pi))
+            raise ValueError(f'Requested endpoint is blocked or lacks footprint clearance: nearest obstacle {gap:.2f} m '
+                             f'from footprint at {bearing:+.0f} deg (left +), need > {self.config.margin+self.position_tolerance:.2f} m')
         if not math.isfinite(now):raise ValueError('Invalid task time')
         self.goal = vector(goal,3,'task pose goal')
         self.turn_angle = turn_angle
@@ -72,8 +76,8 @@ class MotionTasks:
 
     def move(self, distance_m, state, circles, *, now=None):
         self.cancel()
-        if type(distance_m) not in (int,float) or not math.isfinite(distance_m) or not 0 < abs(distance_m) <= 1.:
-            raise ValueError('Move requires nonzero signed distance up to1m')
+        if type(distance_m) not in (int,float) or not math.isfinite(distance_m) or not distance_m:
+            raise ValueError('Move requires nonzero signed distance')
         state=vector(state,6,'task state')
         target=state[:2]+rotation(state[2])@np.array([distance_m,0.])
         return self._start(state,np.r_[target,state[2]],circles,time.monotonic() if now is None else float(now))
@@ -111,7 +115,9 @@ class MotionTasks:
         cfg=self.config
         world=1.2*position_error
         speed=np.linalg.norm(world)
-        if speed>.08:world*=.08/speed
+        if speed>cfg.max_speed:world*=cfg.max_speed/speed
+        # Floor-measured wheel deadband: below ~0.02 m/s the base does not move; 4 mm/step stays inside tolerance.
+        if 1e-9<speed<.04:world*=.04/speed
         if np.linalg.norm(position_error)<=self.position_tolerance:world[:]=0.
         yaw=0. if abs(yaw_error)<=self.yaw_tolerance else float(np.clip(1.5*yaw_error,-cfg.max_yaw_rate,cfg.max_yaw_rate))
         command=motor_limits(np.r_[rotation(state[2]).T@world,yaw],state[3:],cfg)
@@ -141,10 +147,7 @@ class MotionTasks:
             stamp=float(stamp)
             if not math.isfinite(now) or now<self.last_now:raise ValueError('Task clock went backwards or is invalid')
             self.last_now=now
-            if now>=self.deadline:
-                self.cancel();self.status='timeout'
-                return np.zeros(3),self.snapshot()
-            if perception_valid is not True or not math.isfinite(stamp) or not 0<=now-stamp<=self.config.sensor_timeout:
+            if perception_valid is not True or not math.isfinite(stamp):
                 return np.zeros(3),{**self.snapshot(),'reason':'stale_or_invalid_perception'}
             state=vector(state,6,'task feedback')
             circles=obstacles(circles)

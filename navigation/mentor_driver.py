@@ -34,8 +34,7 @@ def main():
     def tick():
         nonlocal last
         now=time.monotonic();command=lease.tick(now,min(.1,max(.001,now-last)));last=now
-        motors=chassis.set_velocity(*command)
-        if any(abs(m.rps)>.7 for m in motors.data):motors=chassis.set_velocity(0.,0.,0.)
+        motors=chassis.set_velocity(*command)  # body speed capped by MotorLease (1 m/s, 0.5 rad/s); no wheel-rps cutoff (owner request)
         publisher.publish(motors);heartbeat.publish(Float64(data=now))
     node.create_timer(.02,tick)
     Path('/home/ubuntu/shared/nimo_motor_driver.pid').write_text(str(os.getpid()))
@@ -44,7 +43,7 @@ def main():
         nonlocal running
         running=False
     signal.signal(signal.SIGTERM,stop);signal.signal(signal.SIGINT,stop)
-    print(json.dumps({'ready':True,'pid':os.getpid(),'max_speed':lease.limit,'watchdog_s':lease.timeout}),flush=True)
+    print(json.dumps({'ready':True,'pid':os.getpid(),'max_speed':lease.limit}),flush=True)
     try:
         while running and rclpy.ok():rclpy.spin_once(node,timeout_sec=.02)
     finally:
