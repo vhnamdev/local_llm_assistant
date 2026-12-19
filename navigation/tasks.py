@@ -19,10 +19,8 @@ class MotionTasks:
     yaw_tolerance = math.pi / 180
 
     def __init__(self, navigation, resources=None):
-        mpc = navigation.execution['control'] is not None
-        # Either MPC plans with motor-only Safety, or RL drives alone behind the predictive collision guard.
-        if navigation.config.safety_mode != ('motor_only' if mpc else 'predictive'):
-            raise ValueError('Motion integration requires MPC with motor-only Safety, or RL with predictive Safety')
+        if navigation.config.safety_mode != 'motor_only' or navigation.execution['control'] is None:
+            raise ValueError('Motion integration requires explicit control and motor-only Safety')
         self.navigation = navigation
         self.resources = resources
         self.config = navigation.config
@@ -171,8 +169,7 @@ class MotionTasks:
                 command,info=self.navigation.command(state,circles,stamp=stamp,now=now,perception_valid=True,
                                                      heading_target=self.goal[2])
                 self.policy_steps+=1
-                # collision_guard only brakes this step (RL alone has no MPC to replan); the task timeout ends a standoff
-                if info['reason'] not in ('ok','motor_limited','collision_guard'):
+                if info['reason'] not in ('ok','motor_limited'):
                     self.cancel();self.status='controller_failed'
                 return command,{**self.snapshot(),'navigation':info}
             if self.phase=='navigation':
@@ -187,30 +184,24 @@ class MotionTasks:
             return np.zeros(3),{**self.snapshot(),'error':str(error)}
 
 
-# RL (PF/OA/Coordinator on LiDAR free sectors, 1 m/s) drives alone behind predictive Safety; no MPC.
-DEFAULT_BUNDLE=Path(__file__).parent/'runs/side_choice_fast_v1/rl_shield_bundle.json'
-
-
 def load_motion_bundle(path, *, resources=None):
     """Load frozen numerical controllers; no ROS2, Rust execution or actuator transport."""
     path=Path(path)
     bundle=json.loads(path.read_text())
     cfg=Config(**bundle['config'])
-    runtime=Config(**bundle.get('runtime_config',bundle['config']))  # policies see cfg; control/safety use runtime
     execution=bundle['runtime_execution']
-    if execution['control'] is not None and execution['control'].get('kind')!='finite_shooting_mpc_v1':
-        raise ValueError('Navigation bundle control must be MPC or none')
+    if execution['control'] is None or execution['control'].get('kind')!='finite_shooting_mpc_v1':
+        raise ValueError('Accepted navigation bundle must retain MPC')
     agents={}
     for name in ('pf','oa','coordinator'):
         item=bundle['components'][name]
-        checkpoint=path.parent/item['path']  # relative paths resolve beside the bundle (same on workstation and Pi)
-        if sha256(checkpoint)!=item['sha256']:raise ValueError(f'{name} checkpoint hash mismatch')
-        agents[name]=SAC.load(checkpoint,name,asdict(cfg),reward_profile=item['reward_profile'],execution=item['policy_execution'])
+        if sha256(item['path'])!=item['sha256']:raise ValueError(f'{name} checkpoint hash mismatch')
+        agents[name]=SAC.load(item['path'],name,asdict(cfg),reward_profile=item['reward_profile'],execution=item['policy_execution'])
     for name in ('pf','oa'):
         if agents[name].execution!={'fusion':'axis','control':None}:raise ValueError('Expected frozen raw expert advice')
     if agents['coordinator'].execution['fusion']!=execution['fusion']:
         raise ValueError('Coordinator fusion mismatch')
     if agents['coordinator'].execution!=execution and bundle.get('explicit_control_transfer') is not True:
         raise ValueError('Unlabelled control transfer')
-    navigation=NavigationController(agents['pf'].act,agents['oa'].act,agents['coordinator'].act,runtime,execution=execution,policy_config=cfg)
+    navigation=NavigationController(agents['pf'].act,agents['oa'].act,agents['coordinator'].act,cfg,execution=execution)
     return MotionTasks(navigation,resources=resources),bundle

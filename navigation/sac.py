@@ -8,11 +8,11 @@ import torch
 from torch.nn import functional as F
 
 from .model import Actor, Critic
-from .core import vector, OA_DIM, COORDINATOR_DIM, COORDINATOR_SCHEMA
+from .core import vector, COORDINATOR_DIM, COORDINATOR_SCHEMA
 from .rewards import POLICY, LEGACY, PROFILES
 from .control import execution_control
 
-DIMENSIONS = {'pf': (9, 3), 'oa': (OA_DIM, 3), 'coordinator': (COORDINATOR_DIM, 9)}
+DIMENSIONS = {'pf': (9, 3), 'oa': (24, 3), 'coordinator': (COORDINATOR_DIM, 9)}
 CONTRACT = 'nimo_mecanum_body_twist_v1'
 
 
@@ -126,9 +126,7 @@ class SAC:
             raise ValueError('Checkpoint fusion/control contract mismatch; use the recorded execution configuration')
         if stage == 'coordinator' and (ck.get('observation_schema') != COORDINATOR_SCHEMA
                                        or ck['actor']['fc1.weight'].shape[1] != COORDINATOR_DIM):
-            raise ValueError('Coordinator observation schema mismatch; retrain for free-sector state v3')
-        if stage == 'oa' and ck['actor']['fc1.weight'].shape[1] != OA_DIM:
-            raise ValueError('OA observation mismatch; retrain with LiDAR free sectors')
+            raise ValueError('Coordinator observation schema mismatch; retrain for environment state v2')
         if trained_reward not in PROFILES or (reward_profile is not None and trained_reward != reward_profile):
             raise ValueError('Checkpoint reward profile mismatch; do not mix legacy and policy-specific training')
         agent = cls(stage, hidden=ck['hidden'])
