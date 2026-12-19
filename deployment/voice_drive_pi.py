@@ -27,9 +27,8 @@ def observe():
     return reply['target']
 
 
-# The hardware controller models the base as a circle with radius 0.20 m.
-# shortcut: estimate clearance from that footprint until the actual outline is calibrated.
-BASE_RADIUS_M = .20
+# Same circle as the hardware controller: half-diagonal of the measured 17 x 21 cm body.
+BASE_RADIUS_M = .135
 APPROACH_GAP_M = .12
 
 

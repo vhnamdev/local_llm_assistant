@@ -90,7 +90,8 @@ def feedback(reply,now=None,unknown_m=.4,mount_yaw=0.):
     if np.linalg.norm(translation)>.3:raise ValueError('Unexpected laser offset')
     # shortcut: static circular sector proxies, validate tracked obstacle motion before dynamic-scene deployment.
     circles=[];rotation=np.array([[math.cos(state[2]),-math.sin(state[2])],[math.sin(state[2]),math.cos(state[2])]])
-    for indices in np.array_split(np.arange(len(ranges)),72):
+    # 2 rays/sector: 72 sectors inflated each point ~9 cm at 0.6 m and blocked clear paths.
+    for indices in np.array_split(np.arange(len(ranges)),len(ranges)//2):
         values=[]
         for index in indices:
             value=ranges[int(index)]
