@@ -14,7 +14,7 @@ from .route_planner import RoutePlanner
 from .tasks import load_motion_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / 'navigation/runs/control_campaign_v4/candidate_bundle.json'
+from .tasks import DEFAULT_BUNDLE as BUNDLE
 # Colours and coordinates are simulator fixtures, sampled only in the current field of view.
 TARGET_GAP_M = 0.10
 SIM_OBJECT_RADIUS_M = 0.08

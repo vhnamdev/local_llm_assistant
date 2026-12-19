@@ -136,15 +136,40 @@ def observations(state, route, circles, cfg):
             nearest[i, :2] = (rotation(state[2]).T @ (circle[:2] - state[:2])) / cfg.sensor_range
             nearest[i, 2:4] = (rotation(state[2]).T @ circle[3:] - state[3:5]) / cfg.max_speed
             nearest[i, 4] = circle[2] / cfg.sensor_range
-    return pf, np.concatenate((pf, nearest.ravel()))
+    return pf, np.concatenate((pf, nearest.ravel(), free_sectors(state, circles, cfg)))
 
 
-COORDINATOR_SCHEMA = 'oa_advice_environment_v2'
-COORDINATOR_DIM = 47
+SECTORS = 16
+SECTOR_RANGE_M = 2.
+OA_DIM = 9 + 15 + SECTORS
+
+
+def free_sectors(state, circles, cfg):
+    """Footprint gap per 22.5-degree body-frame sector, scaled to [0,1] over 2 m: index 0 starts behind (-180 deg),
+    counter-clockwise, so the front is indices 7-8, right 3-4, left 11-12.
+
+    The three nearest circles cannot tell which side is more open; these sectors let OA prefer the clearer side."""
+    free = np.ones(SECTORS)
+    if len(circles):
+        offsets = circles[:, :2] - state[:2]
+        distance = np.maximum(np.linalg.norm(offsets, axis=1), 1e-9)
+        bearing = np.arctan2(offsets[:, 1], offsets[:, 0]) - state[2]
+        width = np.arcsin(np.clip((circles[:, 2] + cfg.robot_radius) / distance, 0., 1.))
+        centres = (np.arange(SECTORS) + .5) * 2 * math.pi / SECTORS - math.pi
+        # angular distance from each sector centre to each circle bearing
+        apart = np.abs((bearing[None, :] - centres[:, None] + math.pi) % (2 * math.pi) - math.pi)
+        hit = apart <= math.pi / SECTORS + width[None, :]
+        gap = np.clip(distance - circles[:, 2] - cfg.robot_radius, 0., SECTOR_RANGE_M) / SECTOR_RANGE_M
+        free = np.where(hit, gap[None, :], 1.).min(axis=1)
+    return free
+
+
+COORDINATOR_SCHEMA = 'oa_free_sectors_v3'
+COORDINATOR_DIM = OA_DIM + 23
 
 
 def coordinator_observation(state, circles, cfg, oa_observation, path, avoidance):
-    """OA24 + advice6 + three [present,gap,closing,TTC,braking reserve] + braking2."""
+    """OA40 + advice6 + three [present,gap,closing,TTC,braking reserve] + braking2."""
     state = vector(state, 6, 'pose/body velocity')
     circles = obstacles(circles)
     horizon = cfg.sensor_range / cfg.max_speed
@@ -175,7 +200,7 @@ def coordinator_observation(state, circles, cfg, oa_observation, path, avoidance
             features[i] = [1., gap / cfg.sensor_range, closing / cfg.max_speed,
                            ttc / horizon, reserve / cfg.sensor_range]
     braking = [stopping_distance / cfg.sensor_range, speed / cfg.acceleration / horizon]
-    return np.concatenate((vector(oa_observation, 24, 'OA observation'),
+    return np.concatenate((vector(oa_observation, OA_DIM, 'OA observation'),
                            vector(path, 3, 'PF advice'), vector(avoidance, 3, 'OA advice'),
                            np.clip(features, -1., 1.).ravel(), np.clip(braking, 0., 1.))).astype(np.float32)
 

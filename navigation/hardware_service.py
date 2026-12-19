@@ -102,15 +102,11 @@ def wait_for_feedback(bridge,*,timeout=8.,unknown_m=.4,mount_yaw=0.):
 class Vehicle:
     def __init__(self,bridge,enabled,log,unknown_m=.4,mount_yaw=0.):
         import torch
-        from .tasks import load_motion_bundle
+        from .tasks import load_motion_bundle,DEFAULT_BUNDLE
         from deployment.resources import ResourceAgent
         self.resources=ResourceAgent()
         torch.set_num_threads(1)
-        self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
-        self.tasks.navigation.policy_config=self.tasks.config
-        self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
-                                      robot_radius=.135,margin=.01)  # measured 17x21 cm body: half-diagonal; owner wants ~5 cm side clearance
-        self.tasks.navigation.config=self.tasks.config
+        self.tasks,self.bundle=load_motion_bundle(DEFAULT_BUNDLE,resources=self.resources)
         # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
         navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
         for _ in range(5):

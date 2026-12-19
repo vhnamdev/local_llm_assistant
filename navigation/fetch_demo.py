@@ -9,7 +9,7 @@ from .arm import ArmKinematics
 from .core import advance_kinematics,motor_limits
 from .fetch import FetchMission
 from .route_planner import RoutePlanner
-from .tasks import load_motion_bundle
+from .tasks import load_motion_bundle, DEFAULT_BUNDLE
 
 
 def run(*,mock_manipulation=False,approach_only=False,command=None):
@@ -20,7 +20,7 @@ def run(*,mock_manipulation=False,approach_only=False,command=None):
     from deployment.resources import ResourceAgent
     resources=ResourceAgent()
     torch.set_num_threads(1)
-    tasks,bundle=load_motion_bundle(Path(__file__).parent/'runs/control_campaign_v4/candidate_bundle.json',resources=resources)
+    tasks,bundle=load_motion_bundle(DEFAULT_BUNDLE,resources=resources)
     cfg=tasks.config;skills=RustSkills();state=np.zeros(6);circles=np.array([[.4,0,.08,0,0]])
     planner=RoutePlanner([-1,-1,2,1],radius=cfg.robot_radius,margin=cfg.margin)
     request={'schema':'nimo.fetch.operator.v1','object':'box','color':'yellow'};language=None
