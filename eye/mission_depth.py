@@ -1,4 +1,4 @@
-"""Measure the base-frame position of one isolated blue target using aligned RGB-D."""
+"""Measure the base-frame position of one blue target (or the left/right one) using aligned RGB-D."""
 import json
 import time
 
@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 
-def locate(rgb, depth_mm, intrinsics, rotation, translation):
+def locate(rgb, depth_mm, intrinsics, rotation, translation, pick=None, near=None):
     if rgb.shape[:2] != depth_mm.shape:
         raise ValueError('RGB and depth sizes differ')
     fx, fy, cx, cy = intrinsics
@@ -19,9 +19,28 @@ def locate(rgb, depth_mm, intrinsics, rotation, translation):
         return ((z >= 250) & (z <= 3000)).mean() >= .6
     # A blue region without usable depth (far background, reflections) cannot be the approach target.
     regions = [i for i in range(1, len(stats)) if stats[i, cv2.CC_STAT_AREA] >= 500 and measurable(i)]
+    if not regions:
+        raise ValueError('Expected one blue region; found 0')
+    if near is not None:
+        # Later approach passes follow the target chosen first: nearest region to where it should now be.
+        measured = []
+        for i in regions:
+            try:
+                measured.append(measure(i, labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation))
+            except ValueError:
+                pass
+        if not measured:
+            raise ValueError('Chosen blue target is no longer measurable')
+        return min(measured, key=lambda m: np.hypot(m['base_forward_m']-near[0], m['base_lateral_m']-near[1]))
+    if pick in ('left', 'right'):
+        centre = lambda i: stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] / 2
+        regions = [(min if pick == 'left' else max)(regions, key=centre)]  # image left is robot left
     if len(regions) != 1:
-        raise ValueError(f'Expected one blue region; found {len(regions)}')
-    idx = regions[0]
+        raise ValueError(f'Expected one blue region; found {len(regions)} (say left or right)')
+    return measure(regions[0], labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation)
+
+
+def measure(idx, labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation):
     x, y, w, h, area = map(int, stats[idx])
     if x == 0 or y == 0 or x+w >= rgb.shape[1] or y+h >= rgb.shape[0]:
         raise ValueError('Blue region is clipped at frame edge')
@@ -52,7 +71,7 @@ def quaternion_matrix(q):
     return np.eye(3) + 2 * (q[3]*cross + cross @ cross)
 
 
-def sample():
+def sample(pick=None, near=None):
     import rclpy
     from rclpy.time import Time
     from rclpy.qos import qos_profile_sensor_data
@@ -101,7 +120,8 @@ def sample():
                 t = tf.lookup_transform('base_footprint',rgb.header.frame_id,Time()).transform
                 q = t.rotation
                 result = locate(frame,depth,(info.k[0],info.k[4],info.k[2],info.k[5]),
-                                quaternion_matrix([q.x,q.y,q.z,q.w]),[t.translation.x,t.translation.y,t.translation.z])
+                                quaternion_matrix([q.x,q.y,q.z,q.w]),[t.translation.x,t.translation.y,t.translation.z],
+                                pick=pick, near=near)
                 result['capture_age_s'] = (node.get_clock().now().nanoseconds-stamp)/1e9
                 if result['capture_age_s']>.25:
                     raise ValueError('RGB-D result exceeded freshness deadline')
@@ -116,6 +136,7 @@ def sample():
 
 if __name__ == '__main__':
     try:
-        print(json.dumps({'target':sample()},allow_nan=False))
+        import sys
+        print(json.dumps({'target':sample(**json.loads(sys.argv[1] if len(sys.argv) > 1 else '{}'))},allow_nan=False))
     except ValueError as error:
         print(json.dumps({'error':str(error)}))
