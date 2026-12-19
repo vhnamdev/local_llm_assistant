@@ -205,7 +205,10 @@ def main():
     # Whole plan is checked before any motion; the RGB-D locator only knows one blue target.
     if not plan or any(step['skill'] not in ('turn','move','stop','stay','approach_object') or
                        step['skill']=='approach_object' and step['args']!={'color':'blue','object':'any'} or
-                       step['skill']=='move' and step['args'].get('direction') not in ('forward','backward') for step in plan):
+                       step['skill']=='move' and (step['args'].get('direction') not in ('forward','backward') or set(step['args'])-{'direction','distance_cm'}) or
+                       # the model once emitted turn{direction:forward,distance_cm:10}, which drove as a right turn
+                       step['skill']=='turn' and (step['args'].get('direction') not in ('left','right') or set(step['args'])-{'direction','angle_deg'})
+                       for step in plan):
         print(json.dumps({'status':'not_understood','supported':'turn, move, stop/stay and "go to the blue object", in any order'}),flush=True)
         raise SystemExit(UNSURE)
     if not args.drive:

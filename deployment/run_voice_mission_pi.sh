@@ -48,7 +48,7 @@ if [ "$wav" = --stop-service ]; then
     exit 0
 fi
 if [ "$#" -eq 0 ]; then
-    exec "$HOME/nimo/.venv/bin/python" -m deployment.voice_drive_pi --wav "$wav"
+    exec "$HOME/nimo/.venv/bin/python" -W ignore -m deployment.voice_drive_pi --wav "$wav"
 fi
 if [ "$#" -ne 1 ] || [ "$1" != --drive ]; then
     echo "Usage: voice-mission WAV [--drive] | voice-mission --start-service | voice-mission --stop-service" >&2
@@ -59,4 +59,4 @@ fi
 # transcribes while it starts. The service creates its socket only once sensors and policies are ready.
 start_service
 export NIMO_MOTION_LOG="$(cat "$HOME/nimo/motion-service.dir")/motion.log"
-exec "$HOME/nimo/.venv/bin/python" -m deployment.voice_drive_pi --wav "$wav" --drive
+exec "$HOME/nimo/.venv/bin/python" -W ignore -m deployment.voice_drive_pi --wav "$wav" --drive
