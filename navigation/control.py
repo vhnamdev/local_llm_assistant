@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from .core import vector, obstacles, rotation, bounded_velocity, motor_limits
+from .core import vector, obstacles, rotation, bounded_velocity, motor_limits, body_gaps
 
 
 @dataclass
@@ -69,7 +69,9 @@ class ShootingMPC:
         # Candidate0 tracks RL; alternatives hold world directions before returning toward the goal.
         angles = np.arange(self.directions) * (2 * math.pi / self.directions)
         directions = np.column_stack((np.cos(angles), np.sin(angles)))
-        targets = np.vstack(([0., 0.], directions * cfg.max_speed, directions * (.5 * cfg.max_speed), [0., 0.]))
+        # quarter speed lets narrow gaps stay feasible over the whole horizon instead of only standing still
+        targets = np.vstack(([0., 0.], directions * cfg.max_speed, directions * (.5 * cfg.max_speed),
+                             directions * (.25 * cfg.max_speed), [0., 0.]))
         count = len(targets)
         positions = np.tile(state[:2], (count, 1))
         yaw = np.full(count, state[2])
@@ -79,6 +81,8 @@ class ShootingMPC:
         invalid = np.zeros(count, dtype=bool)
         cost = np.zeros(count)
         first = None
+        # Already inside the margin (e.g. stopped beside a box): forecasts that do not close the gap further may escape.
+        allowed = cfg.margin if not len(circles) else min(cfg.margin, float(body_gaps(circles[:, :2]-state[:2], state[2], circles[:, 2], cfg).min()) - .005)
         for step in range(self.horizon):
             c, s = np.cos(yaw), np.sin(yaw)
             world_target = targets.copy()
@@ -119,9 +123,9 @@ class ShootingMPC:
                 changes = cfg.dt * (circles[None, :, 3:] - world_v[:, None, :])
                 denom = np.square(changes).sum(axis=2)
                 t = np.clip(-(offsets*changes).sum(axis=2) / np.maximum(denom,1e-12),0.,1.)
-                gaps = np.linalg.norm(offsets+t[:,:,None]*changes,axis=2)-circles[None,:,2]-cfg.robot_radius
+                gaps = body_gaps(offsets+t[:,:,None]*changes,yaw[:,None],circles[None,:,2],cfg)
                 gap = gaps.min(axis=1)
-                invalid |= gap < cfg.margin
+                invalid |= gap < allowed
                 cost += .02 * np.square(np.clip((cfg.margin+.12-gap)/.12,0.,1.)) / self.horizon
             for _ in range(len(route.points)):
                 near = (indices < len(route.points)) & (np.linalg.norm(route.points[np.minimum(indices,len(route.points)-1)]-positions,axis=1) <= cfg.waypoint_radius)
@@ -164,6 +168,8 @@ def path_length(goal, start, points, circles, cfg, resolution=.1):
     cells = lo + np.column_stack((gx.ravel(), gy.ravel())) * resolution
     free = np.ones(len(cells), bool)
     if len(circles):
+        # Route-level choice keeps the conservative circle: rectangle-width slots look open but the 16-direction
+        # shooting MPC cannot thread them (dead-end bench 54/60 circle vs 49/60 rectangle).
         gaps = np.linalg.norm(cells[:, None, :] - circles[None, :, :2], axis=2) - circles[None, :, 2] - cfg.robot_radius
         free = gaps.min(axis=1) > cfg.margin
     index = lambda p: np.clip(np.rint((np.atleast_2d(p) - lo) / resolution).astype(int), 0, [nx - 1, ny - 1])

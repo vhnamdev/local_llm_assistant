@@ -27,12 +27,20 @@ class Config:
     sensor_range: float = 5.
     task_timeout: float = 30.
     safety_mode: str = 'motor_only'
+    # (half_length, half_width) of a rectangular body; None keeps the circle of robot_radius.
+    half_extents: tuple | None = None
 
     def __post_init__(self):
         if self.safety_mode not in ('motor_only', 'predictive'):
             raise ValueError('Invalid safety mode')
-        if not all(math.isfinite(v) and v > 0 for k, v in self.__dict__.items() if k != 'safety_mode'):
+        if not all(math.isfinite(v) and v > 0 for k, v in self.__dict__.items() if k not in ('safety_mode', 'half_extents')):
             raise ValueError('All simulation scales must be finite and positive')
+        if self.half_extents is not None:
+            h = tuple(float(v) for v in self.half_extents)
+            # the circle radius stays the conservative bound used by planners and policies
+            if len(h) != 2 or not all(math.isfinite(v) and v > 0 for v in h) or math.hypot(*h) > self.robot_radius + 1e-9:
+                raise ValueError('half_extents must be two positive lengths inside robot_radius')
+            object.__setattr__(self, 'half_extents', h)
 
 
 def obstacles(value):
@@ -65,8 +73,20 @@ def scale_action(action, cfg):
     return bounded_velocity(action * [cfg.max_speed, cfg.max_speed, cfg.max_yaw_rate], cfg)
 
 
+def body_gaps(offsets, yaw, radii, cfg):
+    """Gap between obstacle circles (world offsets from the body centre) and the footprint at heading `yaw`."""
+    offsets = np.asarray(offsets, float)
+    if cfg.half_extents is None:
+        return np.linalg.norm(offsets, axis=-1) - radii - cfg.robot_radius
+    c, s = np.cos(yaw), np.sin(yaw)  # yaw broadcasts over offsets[..., 0]
+    local = np.stack((c * offsets[..., 0] + s * offsets[..., 1], -s * offsets[..., 0] + c * offsets[..., 1]), axis=-1)
+    q = np.abs(local) - np.asarray(cfg.half_extents, float)
+    # signed distance to the rectangle: outside part plus (negative) inside depth
+    return np.linalg.norm(np.maximum(q, 0.), axis=-1) + np.minimum(q.max(axis=-1), 0.) - radii
+
+
 def clearance(state, circles, cfg):
-    return float(np.min(np.linalg.norm(circles[:, :2] - state[:2], axis=1) - circles[:, 2] - cfg.robot_radius)) if len(circles) else cfg.sensor_range
+    return float(np.min(body_gaps(circles[:, :2] - state[:2], state[2], circles[:, 2], cfg))) if len(circles) else cfg.sensor_range
 
 
 def advance_kinematics(state, command, circles, cfg):
@@ -86,7 +106,7 @@ def advance_kinematics(state, command, circles, cfg):
         delta = new - state[:2] - offset
         denom = delta @ delta
         t = np.clip(-(offset @ delta) / denom, 0., 1.) if denom > 1e-12 else 0.
-        gap = min(gap, float(np.linalg.norm(offset + t * delta) - circle[2] - cfg.robot_radius))
+        gap = min(gap, float(body_gaps(offset + t * delta, state[2], circle[2], cfg)))
     return state, circles, float(gap)
 
 
@@ -228,7 +248,7 @@ def protect(command, state, circles, cfg):
         relative = circle[3:] - velocity
         denom = float(relative @ relative)
         t = float(np.clip(-(offset @ relative) / denom, 0., horizon)) if denom > 1e-12 else 0.
-        gap = np.linalg.norm(offset + t * relative) - circle[2] - cfg.robot_radius
+        gap = body_gaps(offset + t * relative, state[2], circle[2], cfg)
         if gap <= cfg.margin:
             return np.zeros(3), 'collision_guard'
     return command, 'ok'

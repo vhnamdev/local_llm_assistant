@@ -8,7 +8,7 @@ import time
 import numpy as np
 
 from .controller import NavigationController
-from .core import Config, vector, obstacles, rotation, clearance, motor_limits, protect
+from .core import Config, vector, obstacles, rotation, clearance, motor_limits, protect, body_gaps
 from .sac import SAC
 from .train import sha256
 
@@ -53,7 +53,7 @@ class MotionTasks:
         if self.navigation.estop:
             raise ValueError('Emergency stop is latched; explicit clear is required')
         circles = obstacles(circles)
-        target_state = np.r_[goal[:2],0.,0.,0.,0.]
+        target_state = np.r_[goal[:2],goal[2] if len(goal)>2 else state[2],0.,0.,0.]
         gap=clearance(target_state,circles,self.config)
         if gap <= self.config.margin+self.position_tolerance:
             i=int(np.argmin(np.linalg.norm(circles[:,:2]-goal[:2],axis=1)-circles[:,2]));offset=circles[i,:2]-state[:2]
@@ -129,7 +129,7 @@ class MotionTasks:
             relative=circle[3:]-velocity
             denom=float(relative@relative)
             t=float(np.clip(-(offset@relative)/denom,0.,horizon)) if denom>1e-12 else 0.
-            if np.linalg.norm(offset+t*relative)-circle[2]-cfg.robot_radius <= cfg.margin:
+            if body_gaps(offset+t*relative,state[2],circle[2],cfg) <= cfg.margin:
                 return motor_limits(np.zeros(3),state[3:],cfg),'precision_blocked'
         return command,'precision'
 

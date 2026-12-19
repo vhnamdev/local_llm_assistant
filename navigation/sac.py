@@ -116,6 +116,7 @@ class SAC:
         ck = torch.load(path, map_location='cpu', weights_only=True)
         trained_config = dict(ck.get('config', {}))
         trained_config.setdefault('safety_mode', 'predictive')  # explicit historical contract
+        trained_config.setdefault('half_extents', None)  # policies trained before the rectangle field
         if ck.get('contract') != CONTRACT or ck.get('stage') != stage or trained_config != config:
             raise ValueError('Checkpoint stage/action/config contract mismatch; USV weights are incompatible')
         trained_reward = ck.get('reward_profile', LEGACY)

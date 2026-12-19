@@ -109,7 +109,7 @@ class Vehicle:
         self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
         self.tasks.navigation.policy_config=self.tasks.config
         self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
-                                      robot_radius=.135,margin=.05)  # measured 17x21 cm body: half-diagonal; owner-set 5 cm margin
+                                      robot_radius=.136,margin=.05,half_extents=(.105,.085))  # measured 17x21 cm body; owner-set 5 cm margin
         self.tasks.navigation.config=self.tasks.config
         # Obstacle-aware cost-to-go keeps MPC out of dead ends beyond its 2 s horizon; RL advice weighs ~8x more
         # than the trained bundle's .12 (side-choice bench: dead-end scenes 38/60 -> 54-55/60 complete).
