@@ -8,6 +8,12 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 start_service() {
     pid=$(cat "$HOME/nimo/motion-service.pid" 2>/dev/null || true)
     if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        # Sockets/PID files older than this boot belong to dead processes (left by a power-off).
+        boot=$(uptime -s)
+        for f in "$HOME/nimo/motion.sock" "$HOME/docker/tmp/nimo_motor_bridge.sock" \
+                 "$HOME/docker/tmp/nimo_motor_bridge.pid" "$HOME/docker/tmp/nimo_motor_driver.pid"; do
+            [ -e "$f" ] && [ -n "$(find "$f" ! -newermt "$boot")" ] && rm -f "$f" || true
+        done
         if [ -S "$HOME/nimo/motion.sock" ]; then
             echo "Stale $HOME/nimo/motion.sock without a running service; check and remove it" >&2
             exit 1
