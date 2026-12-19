@@ -111,6 +111,11 @@ class Vehicle:
         self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
                                       robot_radius=.135,margin=.05)  # measured 17x21 cm body: half-diagonal; owner-set 5 cm margin
         self.tasks.navigation.config=self.tasks.config
+        # Obstacle-aware cost-to-go keeps MPC out of dead ends beyond its 2 s horizon; RL advice weighs ~8x more
+        # than the trained bundle's .12 (side-choice bench: dead-end scenes 38/60 -> 54-55/60 complete).
+        from .control import ShootingMPC
+        mpc={k:v for k,v in self.tasks.navigation.execution['control'].items() if k!='kind'}
+        self.tasks.navigation.control=ShootingMPC(**{**mpc,'cost_to_go':True,'reference_weight':1.})
         # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
         navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
         for _ in range(5):
@@ -268,7 +273,7 @@ def main():
         server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)
         def shutdown(*unused):threading.Thread(target=server.shutdown,daemon=True).start()
         for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):signal.signal(sig,shutdown)
-        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'sensor_preflight':sensor_preflight,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry'}
+        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'sensor_preflight':sensor_preflight,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry','mpc':vehicle.tasks.navigation.control.contract()}
         (args.report_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         print(json.dumps({'ready':SERVICE,**manifest}),flush=True);server.serve_forever(poll_interval=.1)
     finally:

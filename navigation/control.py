@@ -47,6 +47,7 @@ class ShootingMPC:
     directions: int = 16
     reference_weight: float = .12
     progress_weight: float = 4.
+    cost_to_go: bool = False  # score progress by obstacle-aware path length, not straight-line distance
 
     def __post_init__(self):
         if type(self.horizon) is not int or not 2 <= self.horizon <= 60 or type(self.directions) is not int or not 4 <= self.directions <= 64:
@@ -131,7 +132,10 @@ class ShootingMPC:
         for i in range(len(route.points)):
             active = indices == i
             tail = np.linalg.norm(np.diff(route.points[i:],axis=0),axis=1).sum()
-            remaining[active] = np.linalg.norm(route.points[i]-positions[active],axis=1)+tail
+            if self.cost_to_go and i == route.index and active.any():
+                remaining[active] = path_length(route.points[i], state[:2], positions[active], circles, cfg)+tail
+            else:
+                remaining[active] = np.linalg.norm(route.points[i]-positions[active],axis=1)+tail
         cost += self.progress_weight * remaining / cfg.max_speed
         cost[invalid] = np.inf
         if not np.isfinite(cost).any():
@@ -140,6 +144,46 @@ class ShootingMPC:
         selected = int(np.argmin(cost))
         return first[selected].copy(), {'status':'ok','candidate':selected,'candidates':count,
                                        'tracking_rl':selected==0,'cost':float(cost[selected])}
+
+
+def path_length(goal, start, points, circles, cfg, resolution=.1):
+    """Obstacle-aware travel distance from `points` to `goal` on a local grid (8-connected Dijkstra).
+
+    The 2 s shooting horizon cannot see a dead end beyond it; this lets progress prefer the side that
+    actually leads to the goal. Cells inside an obstacle's footprint+margin are blocked; unreachable points
+    cost their straight-line distance plus 5 m."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    goal, start = np.asarray(goal, float), np.asarray(start, float)
+    lo = np.minimum(goal, start) - 1.
+    hi = np.maximum(goal, start) + 1.
+    while np.prod(np.ceil((hi - lo) / resolution) + 1) > 6400:
+        resolution *= 1.5
+    nx, ny = (np.ceil((hi - lo) / resolution) + 1).astype(int)
+    gx, gy = np.meshgrid(np.arange(nx), np.arange(ny), indexing='ij')
+    cells = lo + np.column_stack((gx.ravel(), gy.ravel())) * resolution
+    free = np.ones(len(cells), bool)
+    if len(circles):
+        gaps = np.linalg.norm(cells[:, None, :] - circles[None, :, :2], axis=2) - circles[None, :, 2] - cfg.robot_radius
+        free = gaps.min(axis=1) > cfg.margin
+    index = lambda p: np.clip(np.rint((np.atleast_2d(p) - lo) / resolution).astype(int), 0, [nx - 1, ny - 1])
+    flat = lambda ij: ij[:, 0] * ny + ij[:, 1]
+    g = flat(index(goal))[0]
+    free[g] = True
+    rows, cols, weights = [], [], []
+    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
+        a = (gx[max(0, -dx):nx - max(0, dx), max(0, -dy):ny - max(0, dy)] * ny
+             + gy[max(0, -dx):nx - max(0, dx), max(0, -dy):ny - max(0, dy)]).ravel()
+        b = a + dx * ny + dy
+        keep = free[a] & free[b]
+        rows.append(a[keep]); cols.append(b[keep]); weights.append(np.full(keep.sum(), resolution * math.hypot(dx, dy)))
+    rows, cols, weights = map(np.concatenate, (rows, cols, weights))
+    graph = coo_matrix((weights, (rows, cols)), shape=(len(cells), len(cells))).tocsr()
+    field = dijkstra(graph, directed=False, indices=g)
+    points = np.asarray(points, float)
+    value = field[flat(index(points))]
+    straight = np.linalg.norm(goal - points, axis=1)
+    return np.where(np.isfinite(value), value, straight + 5.)
 
 
 def execution_control(execution):
