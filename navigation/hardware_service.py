@@ -109,7 +109,7 @@ class Vehicle:
         self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
         self.tasks.navigation.policy_config=self.tasks.config
         self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
-                                      robot_radius=.135,margin=.01)  # measured 17x21 cm body: half-diagonal; owner wants ~5 cm side clearance
+                                      robot_radius=.135,margin=.05)  # measured 17x21 cm body: half-diagonal; owner-set 5 cm margin
         self.tasks.navigation.config=self.tasks.config
         # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
         navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
