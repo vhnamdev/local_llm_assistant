@@ -58,7 +58,8 @@ class ShootingMPC:
     def contract(self):
         return {'kind': 'finite_shooting_mpc_v1', **asdict(self)}
 
-    def refine(self, reference, state, route, circles, cfg):
+    def refine(self, reference, state, route, circles, cfg, *, only_reference=False):
+        """only_reference: forecast just the reference and a brake, to check one proposal (≈ 1/25 of the work)."""
         reference = bounded_velocity(reference, cfg)
         state = vector(state, 6, 'MPC state')
         circles = obstacles(circles)
@@ -70,8 +71,8 @@ class ShootingMPC:
         angles = np.arange(self.directions) * (2 * math.pi / self.directions)
         directions = np.column_stack((np.cos(angles), np.sin(angles)))
         # quarter speed lets narrow gaps stay feasible over the whole horizon instead of only standing still
-        targets = np.vstack(([0., 0.], directions * cfg.max_speed, directions * (.5 * cfg.max_speed),
-                             directions * (.25 * cfg.max_speed), [0., 0.]))
+        targets = np.zeros((2, 2)) if only_reference else np.vstack(([0., 0.], directions * cfg.max_speed,
+                             directions * (.5 * cfg.max_speed), directions * (.25 * cfg.max_speed), [0., 0.]))
         count = len(targets)
         positions = np.tile(state[:2], (count, 1))
         yaw = np.full(count, state[2])
@@ -136,7 +137,7 @@ class ShootingMPC:
         for i in range(len(route.points)):
             active = indices == i
             tail = np.linalg.norm(np.diff(route.points[i:],axis=0),axis=1).sum()
-            if self.cost_to_go and i == route.index and active.any():
+            if self.cost_to_go and not only_reference and i == route.index and active.any():
                 remaining[active] = path_length(route.points[i], state[:2], positions[active], circles, cfg)+tail
             else:
                 remaining[active] = np.linalg.norm(route.points[i]-positions[active],axis=1)+tail
@@ -148,6 +149,95 @@ class ShootingMPC:
         selected = int(np.argmin(cost))
         return first[selected].copy(), {'status':'ok','candidate':selected,'candidates':count,
                                        'tracking_rl':selected==0,'cost':float(cost[selected])}
+
+
+def student_observation(state, route, circles, cfg, sectors=36, reach=3.):
+    """Distilled-MPC input: waypoint and goal in the body frame, body velocity, and the body-to-obstacle gap
+    in `sectors` bearings (all circles, rectangle footprint), each scaled to about [-1, 1]."""
+    rot = rotation(state[2]).T
+    def body(point):
+        v = rot @ (point - state[:2]); n = np.linalg.norm(v)
+        return v / max(n, reach) if n > reach else v / reach
+    ranges = np.full(sectors, reach)
+    if len(circles):
+        offsets = circles[:, :2] - state[:2]
+        local = offsets @ rot.T
+        bins = ((np.arctan2(local[:, 1], local[:, 0]) + math.pi) * (sectors / (2 * math.pi))).astype(int) % sectors
+        np.minimum.at(ranges, bins, np.clip(body_gaps(offsets, state[2], circles[:, 2], cfg), 0., reach))
+    return np.concatenate((body(route.points[min(route.index, len(route.points) - 1)]), body(route.points[-1]),
+                           state[3:5] / cfg.max_speed, [state[5] / cfg.max_yaw_rate], ranges / reach)).astype(np.float32)
+
+
+class StudentPolicy:
+    """Two-layer tanh MLP in NumPy (no torch on the control path); weights from navigation/distill.py."""
+    def __init__(self, path):
+        data = np.load(path)
+        self.layers = [(data[f'w{i}'], data[f'b{i}']) for i in range(len([k for k in data.files if k.startswith('w')]))]
+        self.mean, self.std = data['mean'], data['std']
+
+    def __call__(self, observation):
+        x = (np.asarray(observation, np.float64) - self.mean) / self.std
+        for i, (w, b) in enumerate(self.layers):
+            x = x @ w + b
+            x = np.tanh(x)
+        return x
+
+
+class ExpertsPolicy:
+    """Three RL experts in NumPy (navigation/train_rl_experts.py): PF sees only the route and velocity (first 7
+    student inputs), OA sees route + obstacle gaps (all 43), the Coordinator sees those 43 plus both advices and
+    scores [PF, OA, STOP] per axis; the command is the softmax-weighted blend of the two advices."""
+    PF_INPUTS = 7
+
+    def __init__(self, path):
+        self.w = dict(np.load(path))
+        self.weights = None
+
+    def net(self, prefix, x):
+        x = (np.asarray(x, np.float64) - self.w[prefix + 'mean']) / self.w[prefix + 'std']
+        for i in range(3):
+            x = np.tanh(x @ self.w[f'{prefix}w{i}'] + self.w[f'{prefix}b{i}'])
+        return x
+
+    def blend(self, logits, pf, oa):
+        z = 3. * np.reshape(logits, (2, 3)); z = np.exp(z - z.max(axis=1, keepdims=True))
+        self.weights = z / z.sum(axis=1, keepdims=True)
+        return self.weights[:, 0] * pf + self.weights[:, 1] * oa
+
+    def __call__(self, observation):
+        pf, oa = self.net('pf_', observation[:self.PF_INPUTS]), self.net('oa_', observation)
+        return self.blend(self.net('co_', np.concatenate((observation, pf, oa))), pf, oa)
+
+
+@dataclass
+class DistilledMPC:
+    """A student policy imitates the MPC; the MPC only checks the student's proposal and solves in full
+    (with the RL reference, exactly as before) when that proposal is infeasible."""
+    mpc: ShootingMPC
+    policy: object
+    fallback_to_proposal: bool = False  # RL driver: MPC replans around the RL command, not the expert fusion
+    checked: int = 0
+    fallbacks: int = 0
+
+    def contract(self):
+        return {'kind': 'distilled_mpc_v1', 'mpc': self.mpc.contract()}
+
+    def reset(self):
+        pass
+
+    def refine(self, reference, state, route, circles, cfg):
+        state = vector(state, 6, 'MPC state')
+        circles = obstacles(circles)
+        # policy=None: check the RL command itself (RL drives, MPC only steps in when it is unsafe)
+        proposal = bounded_velocity(reference, cfg) if self.policy is None else \
+            np.r_[self.policy(student_observation(state, route, circles, cfg)) * cfg.max_speed, bounded_velocity(reference, cfg)[2]]
+        self.checked += 1
+        out, info = self.mpc.refine(proposal, state, route, circles, cfg, only_reference=True)
+        if info.get('candidate') == 0 or info['status'] in ('complete', 'state_limits_braking'):
+            return out, {**info, 'student': True}
+        self.fallbacks += 1
+        out, info = self.mpc.refine(proposal if self.fallback_to_proposal else reference, state, route, circles, cfg)
+        return out, {**info, 'student': False}
 
 
 def path_length(goal, start, points, circles, cfg, resolution=.1):

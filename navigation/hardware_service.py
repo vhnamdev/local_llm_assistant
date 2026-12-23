@@ -116,6 +116,12 @@ class Vehicle:
         from .control import ShootingMPC
         mpc={k:v for k,v in self.tasks.navigation.execution['control'].items() if k!='kind'}
         self.tasks.navigation.control=ShootingMPC(**{**mpc,'cost_to_go':True,'reference_weight':1.})
+        # RL drives: three experts (PF, OA, Coordinator; navigation/train_rl_experts.py). The MPC is the safety layer:
+        # it checks each RL command over 2 s and replans around it only when it is unsafe (sim: ~8% of ticks).
+        experts=ROOT/'navigation/runs/rl_experts_v2/experts.npz'
+        if experts.exists():
+            from .control import DistilledMPC,ExpertsPolicy
+            self.tasks.navigation.control=DistilledMPC(self.tasks.navigation.control,ExpertsPolicy(experts),fallback_to_proposal=True)
         # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
         navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
         for _ in range(5):

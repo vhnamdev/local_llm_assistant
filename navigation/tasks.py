@@ -66,6 +66,7 @@ class MotionTasks:
         self.last_yaw = state[2]
         self.rotation_progress = 0.
         self.deadline = now+self.config.task_timeout
+        self.best_distance, self.best_time = math.inf, now
         self.last_now = now
         self.status,self.phase = 'running','precision'
         self.policy_steps = self.settled = 0
@@ -165,6 +166,19 @@ class MotionTasks:
                 goal=self.goal.copy()
                 self.cancel();self.status,self.phase='complete','complete'
                 return np.zeros(3),{**self.snapshot(),'completed_goal':goal.tolist()}
+            if now>self.deadline:
+                self.cancel();self.status='timeout'
+                return np.zeros(3),self.snapshot()
+            # A goal that LiDAR later shows inside an obstacle cannot be reached: once no 2 cm of progress came in
+            # 2 s, stop where we are (the MPC has already brought us as close as is safe) and report it. Only within
+            # 0.6 m: farther away LiDAR circles grow with range and a narrow but open gap can look closed.
+            distance=float(np.linalg.norm(position_error))
+            if distance<self.best_distance-.02:
+                self.best_distance,self.best_time=distance,now
+            elif now-self.best_time>=2. and self.turn_angle is None and distance<.6 and \
+                    clearance(np.r_[self.goal,0.,0.,0.],circles,self.config)<=self.config.margin+self.position_tolerance:
+                self.cancel();self.status='goal_blocked'
+                return np.zeros(3),{**self.snapshot(),'stopped_short_m':distance}
             if self.phase=='navigation' and np.linalg.norm(position_error)>self.config.waypoint_radius:
                 command,info=self.navigation.command(state,circles,stamp=stamp,now=now,perception_valid=True,
                                                      heading_target=self.goal[2])
