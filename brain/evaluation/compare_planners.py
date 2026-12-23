@@ -165,16 +165,24 @@ def main():
     p.add_argument('--per-category', type=int, default=50)
     p.add_argument('--llm', nargs='*', default=['qwen2.5:0.5b', 'qwen3:8b'])
     p.add_argument('--shots', type=int, default=2, help='in-context examples per category, from train')
+    p.add_argument('--ft', nargs='*', default=[], type=Path, help='LoRA runs from training.finetune_llm_planner')
+    p.add_argument('--only-new', action='store_true', help='skip arms already in report.json without loading them')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     with ZipFile(CORPUS) as z:
         sets = {'test_heldout_templates': sample(z, 'test', a.per_category),
                 'validation_harder_templates': sample(z, 'validation', a.per_category)}
         shots = sample(z, 'train', a.shots, seed=1)
-    grammar, slm = Grammar(), Slm()
-    arms = {'grammar_only': grammar, 'slm_only': slm, 'grammar_then_slm': Hybrid(grammar, slm, False),
-            'grammar_then_slm_grounded': Hybrid(grammar, slm, True)}
-    arms.update({f'llm_{m}_{len(shots)}shot': Llm(m, shots) for m in a.llm})
+    arms = {}
+    if not a.only_new:
+        grammar, slm = Grammar(), Slm()
+        arms = {'grammar_only': grammar, 'slm_only': slm, 'grammar_then_slm': Hybrid(grammar, slm, False),
+                'grammar_then_slm_grounded': Hybrid(grammar, slm, True)}
+        arms.update({f'llm_{m}_{len(shots)}shot': Llm(m, shots) for m in a.llm})
+    for run in a.ft:
+        from training.finetune_llm_planner import FinetunedPlanner
+        info = json.loads((run / 'run.json').read_text())
+        arms[f"llm_{info['base'].split('/')[-1]}_lora_{info['rows']}rows"] = FinetunedPlanner(run).plan
     report = json.loads((a.out / 'report.json').read_text()) if (a.out / 'report.json').exists() else {}
     for name, planner in arms.items():
         for split, rows in sets.items():
