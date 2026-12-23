@@ -16,7 +16,7 @@ from .core import advance_kinematics, motor_limits
 
 BUNDLE = Path('navigation/runs/control_campaign_v4/candidate_bundle.json')
 RAYS, UNKNOWN_M, KINDS = 450, 1.5, ('room', 'side', 'trap', 'corridor')
-SECTOR_SPAN = 1.  # circle radius = 3 cm + range * sin(SECTOR_SPAN ray steps); must match hardware_io.feedback
+SECTOR_SPAN = 3.  # circle radius = 3 cm + range * sin(SECTOR_SPAN ray steps): hardware_io.feedback uses 2 rays + 1
 
 
 def scan(pose, circles, box, rng=None, dropout=0.):
