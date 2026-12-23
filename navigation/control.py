@@ -218,12 +218,17 @@ class DistilledMPC:
     fallback_to_proposal: bool = False  # RL driver: MPC replans around the RL command, not the expert fusion
     checked: int = 0
     fallbacks: int = 0
+    stall_ticks: int = 30  # no 5 cm of path progress for this many ticks: RL is in a local minimum (e.g. a wall
+    escape_ticks: int = 30  # with a narrow gap off to the side) -> the full cost-to-go MPC drives this many ticks
+    best: float = float('inf')
+    since: int = 0
+    escape: int = 0
 
     def contract(self):
         return {'kind': 'distilled_mpc_v1', 'mpc': self.mpc.contract()}
 
     def reset(self):
-        pass
+        self.best, self.since, self.escape = float('inf'), 0, 0
 
     def refine(self, reference, state, route, circles, cfg):
         state = vector(state, 6, 'MPC state')
@@ -232,6 +237,17 @@ class DistilledMPC:
         proposal = bounded_velocity(reference, cfg) if self.policy is None else \
             np.r_[self.policy(student_observation(state, route, circles, cfg)) * cfg.max_speed, bounded_velocity(reference, cfg)[2]]
         self.checked += 1
+        if not route.complete:
+            left = float(np.linalg.norm(route.points[min(route.index, len(route.points) - 1)] - state[:2]))
+            self.since = 0 if left < self.best - .05 else self.since + 1
+            self.best = min(self.best, left) if self.since else left
+            if self.since >= self.stall_ticks:
+                self.escape, self.since, self.best = self.escape_ticks, 0, float('inf')
+        if self.escape > 0:
+            self.escape -= 1
+            self.fallbacks += 1
+            out, info = self.mpc.refine(reference, state, route, circles, cfg)
+            return out, {**info, 'student': False, 'escape': True}
         out, info = self.mpc.refine(proposal, state, route, circles, cfg, only_reference=True)
         if info.get('candidate') == 0 or info['status'] in ('complete', 'state_limits_braking'):
             return out, {**info, 'student': True}

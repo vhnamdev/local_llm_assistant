@@ -16,6 +16,7 @@ from .core import advance_kinematics, motor_limits
 
 BUNDLE = Path('navigation/runs/control_campaign_v4/candidate_bundle.json')
 RAYS, UNKNOWN_M, KINDS = 450, 1.5, ('room', 'side', 'trap', 'corridor')
+SECTOR_SPAN = 1.  # circle radius = 3 cm + range * sin(SECTOR_SPAN ray steps); must match hardware_io.feedback
 
 
 def scan(pose, circles, box, rng=None, dropout=0.):
@@ -50,7 +51,7 @@ def lidar_circles(pose, circles, box, rng=None, dropout=0.):
     out = np.zeros((len(dist), 5))
     out[:, 0] = pose[0] + dist * np.cos(a)
     out[:, 1] = pose[1] + dist * np.sin(a)
-    out[:, 2] = .03 + dist * math.sin((angles[1] - angles[0]) * 3)
+    out[:, 2] = .03 + dist * math.sin((angles[1] - angles[0]) * SECTOR_SPAN)
     return out
 
 
@@ -74,6 +75,13 @@ def scene(kind, rng):
         box = [-rng.uniform(.4, 1.), goal[0] + rng.uniform(.5, 2.), -w, w]
         circles += [(rng.uniform(.6, goal[0] - .3), rng.choice((-1., 1.)) * (w - .05), rng.uniform(.03, .08)) for _ in range(rng.integers(0, 3))]
         return circles, box, goal
+    elif kind == 'gap':  # a wall of obstacles across the way with one 40-55 cm opening
+        bx, y0, width = rng.uniform(.8, 1.4), rng.uniform(-.6, .6), rng.uniform(.40, .55)
+        for y in np.arange(-2.4, 2.4, .12):
+            if abs(y - y0) > width / 2 + .05:
+                circles.append((bx + rng.uniform(-.03, .03), y, .05))
+        goal = np.array([bx + rng.uniform(.7, 1.6), rng.uniform(-.8, .8)])
+        return circles, [-1., goal[0] + 1., -2.5, 2.5], goal
     elif kind == 'open':  # no obstacles: what the path-following expert trains on
         goal = np.array([rng.uniform(.8, 3.), rng.uniform(-1.5, 1.5)])
         return circles, [-2., goal[0] + 2., min(-2., goal[1] - 2.), max(2., goal[1] + 2.)], goal
@@ -140,7 +148,7 @@ def episode(task, kind, seed, control, max_steps=400):
         task.navigation.control = control
         seen = lidar_circles(state[:3], circles, box, rng, .02)
         try:
-            if kind in ('room', 'open') and goal[1]:
+            if kind in ('room', 'open', 'gap') and goal[1]:
                 task.navigate_to(goal, state, seen, now=now)
             else:
                 task.move(float(goal[0]), state, seen, now=now)

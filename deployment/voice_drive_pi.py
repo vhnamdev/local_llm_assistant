@@ -1,4 +1,4 @@
-"""Supervised Pi trial: WAV -> optional turn -> one RGB-D measurement -> odometry goal."""
+"""Supervised Pi trial: WAV or heard text -> plan -> turn/move/approach a coloured target -> odometry goals."""
 import argparse
 import json
 import math
@@ -13,10 +13,11 @@ from inference.mission_adapter import MissionAdapter
 from navigation.hardware_io import JsonClient, SERVICE
 
 ROOT = Path(__file__).resolve().parents[1]
+HUES = ('red', 'orange', 'yellow', 'green', 'blue', 'purple')  # eye/mission_depth.HUES; that file runs in the ROS container
 
 
 def observe(**select):
-    # The ROS environment lives in the MentorPi container; select is pick='left'/'right' or near=[forward, lateral].
+    # The ROS environment lives in the MentorPi container; select is color plus pick='left'/'right' or near=[forward, lateral].
     with (ROOT/'eye/mission_depth.py').open('rb') as script:
         result = subprocess.run(['docker','exec','-i','-u','ubuntu','MentorPi','bash','-c',
                                  'source /opt/ros/humble/setup.bash && exec python3 - "$1"','_',json.dumps(select)],
@@ -39,7 +40,7 @@ class SensorInterrupted(RuntimeError):
 def approach_route(target):
     forward, lateral = target['base_forward_m'], target['base_lateral_m']
     if not math.isfinite(forward) or not math.isfinite(lateral) or forward <= 0.:
-        raise ValueError('Blue target is outside the forward approach zone')
+        raise ValueError('Target is outside the forward approach zone')
     angle = math.atan2(lateral, forward)
     gap = math.hypot(forward, lateral) - BASE_RADIUS_M
     distance = max(0., gap - APPROACH_GAP_M)
@@ -48,17 +49,17 @@ def approach_route(target):
     return gap, angle, distance
 
 
-def approach(client, *, pick=None, new_mission=False):
+def approach(client, *, pick=None, color='blue', new_mission=False):
     # The controller keeps its LiDAR margin and shortens a goal that ends inside the target's own returns;
     # re-measure from closer (tighter LiDAR sectors) and approach again until no clear progress remains.
     world = None
     for attempt in range(3):
         x, y, yaw = status(client)['feedback']['state'][:3]
         if world is None:
-            target = observe(pick=pick)
+            target = observe(pick=pick, color=color)
         else:  # keep following the first-chosen target: its world point back in the current base frame
             dx, dy = world[0]-x, world[1]-y
-            target = observe(near=[dx*math.cos(yaw)+dy*math.sin(yaw), -dx*math.sin(yaw)+dy*math.cos(yaw)])
+            target = observe(near=[dx*math.cos(yaw)+dy*math.sin(yaw), -dx*math.sin(yaw)+dy*math.cos(yaw)], color=color)
         f, l = target['base_forward_m'], target['base_lateral_m']
         world = [x + f*math.cos(yaw) - l*math.sin(yaw), y + f*math.sin(yaw) + l*math.cos(yaw)]
         gap, angle, distance = approach_route(target)
@@ -191,40 +192,46 @@ def learned_plan(path, text):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--wav',type=Path,required=True)
+    source_=parser.add_mutually_exclusive_group(required=True)
+    source_.add_argument('--wav',type=Path)
+    source_.add_argument('--text',help='already-heard command (wake-word listener); skips ASR')
     parser.add_argument('--adapter',type=Path,default=ROOT/'adapter.pt')
     parser.add_argument('--planner',type=Path,default=ROOT/'planner.pt')
     parser.add_argument('--drive',action='store_true')
     args=parser.parse_args()
     import torch
     torch.set_num_threads(1)
-    ear=ZipformerEar('/home/pi/nimo/models/zipformer_online_int8')
-    try:
-        heard=ear.transcribe(args.wav)['text']
-    finally:
-        ear.close()
+    if args.text is not None:
+        heard=args.text
+    else:
+        ear=ZipformerEar('/home/pi/nimo/models/zipformer_online_int8')
+        try:
+            heard=ear.transcribe(args.wav)['text']
+        finally:
+            ear.close()
     # Grammar first: it rejected 100% of held-out non-commands; the model only 50% (REPORT.md).
     plan, corrected = MissionAdapter(args.adapter).plan_corrected(heard)
     source = 'grammar'
     if not plan and args.planner.exists():
         plan, source, corrected = learned_plan(args.planner, heard) or [], 'model', None
     print(json.dumps({'heard':heard,'planner':source,**({'corrected':corrected} if corrected else {}),'plan':plan}),flush=True)
-    # Whole plan is checked before any motion; the RGB-D locator only knows one blue target.
+    # Whole plan is checked before any motion; the RGB-D locator finds a target by colour only (the noun is not checked).
     if not plan or any(step['skill'] not in ('turn','move','stop','stay','approach_object') or
-                       step['skill']=='approach_object' and ({k:v for k,v in step['args'].items() if k!='position'}!={'color':'blue','object':'any'}
+                       step['skill']=='approach_object' and (step['args'].get('color') not in HUES or set(step['args'])-{'color','object','position'}
                                                              or step['args'].get('position') not in (None,'left','right')) or
                        step['skill']=='move' and (step['args'].get('direction') not in ('forward','backward') or set(step['args'])-{'direction','distance_cm'}) or
                        # the model once emitted turn{direction:forward,distance_cm:10}, which drove as a right turn
                        step['skill']=='turn' and (step['args'].get('direction') not in ('left','right') or set(step['args'])-{'direction','angle_deg'})
                        for step in plan):
-        print(json.dumps({'status':'not_understood','supported':'turn, move, stop/stay and "go to the blue object", in any order'}),flush=True)
+        print(json.dumps({'status':'not_understood','supported':f'turn, move, stop/stay and "go to the <{"/".join(HUES)}> object", in any order'}),flush=True)
         raise SystemExit(UNSURE)
     if not args.drive:
         if not any(step['skill']=='approach_object' for step in plan):
             print(json.dumps({'actuator_commands_sent':0}))
             return
         try:
-            target = observe(pick=next(s['args'].get('position') for s in plan if s['skill']=='approach_object'))
+            step = next(s['args'] for s in plan if s['skill']=='approach_object')
+            target = observe(pick=step.get('position'), color=step['color'])
             gap, angle, distance = approach_route(target)
             print(json.dumps({'camera_preview':target,'estimated_gap_m':gap,
                               'target_bearing_deg':math.degrees(angle),'planned_travel_m':distance,
@@ -246,7 +253,7 @@ def main():
                 sign = 1 if args_['direction'] == 'forward' else -1
                 execute_recoverable(client,{'kind':'move','distance_m':sign*args_['distance_cm']/100},new_mission=first)
             elif step['skill'] == 'approach_object':
-                print(json.dumps(approach(client,pick=args_.get('position'),new_mission=first)),flush=True)
+                print(json.dumps(approach(client,pick=args_.get('position'),color=args_['color'],new_mission=first)),flush=True)
             elif step['skill'] == 'stop':
                 client.request({'op':'stop'})
             print(json.dumps({'step_done':index+1,'skill':step['skill']}),flush=True)

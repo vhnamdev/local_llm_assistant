@@ -1,4 +1,4 @@
-"""Measure the base-frame position of one blue target (or the left/right one) using aligned RGB-D."""
+"""Measure the base-frame position of one coloured target (or the left/right one) using aligned RGB-D."""
 import json
 import time
 
@@ -6,21 +6,33 @@ import cv2
 import numpy as np
 
 
-def locate(rgb, depth_mm, intrinsics, rotation, translation, pick=None, near=None):
+# Same hue bands as eye/colour.py (OpenCV hue 0..179); white/black are not distinct enough to drive to.
+HUES = {'red': [(0, 10), (170, 180)], 'orange': [(10, 25)], 'yellow': [(25, 35)], 'green': [(35, 85)],
+        'blue': [(90, 135)], 'purple': [(135, 170)]}
+
+
+def colour_mask(rgb, color):
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV)
+    return np.bitwise_or.reduce([cv2.inRange(hsv, (lo, 80, 50), (hi - 1, 255, 255)) for lo, hi in HUES[color]])
+
+
+def locate(rgb, depth_mm, intrinsics, rotation, translation, pick=None, near=None, color='blue'):
     if rgb.shape[:2] != depth_mm.shape:
         raise ValueError('RGB and depth sizes differ')
     fx, fy, cx, cy = intrinsics
     if not np.isfinite(intrinsics).all() or min(fx, fy) <= 0:
         raise ValueError('Invalid camera intrinsics')
-    mask = cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_BGR2HSV), (90, 80, 50), (134, 255, 255))
+    if color not in HUES:
+        raise ValueError(f'Cannot locate a {color} target (supported: {", ".join(HUES)})')
+    mask = colour_mask(rgb, color)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     def measurable(i):
         z = depth_mm[labels == i]
         return ((z >= 250) & (z <= 3000)).mean() >= .6
-    # A blue region without usable depth (far background, reflections) cannot be the approach target.
+    # A coloured region without usable depth (far background, reflections) cannot be the approach target.
     regions = [i for i in range(1, len(stats)) if stats[i, cv2.CC_STAT_AREA] >= 500 and measurable(i)]
     if not regions:
-        raise ValueError('Expected one blue region; found 0')
+        raise ValueError(f'Expected one {color} region; found 0')
     if near is not None:
         # Later approach passes follow the target chosen first: nearest region to where it should now be.
         measured = []
@@ -30,30 +42,30 @@ def locate(rgb, depth_mm, intrinsics, rotation, translation, pick=None, near=Non
             except ValueError:
                 pass
         if not measured:
-            raise ValueError('Chosen blue target is no longer measurable')
+            raise ValueError(f'Chosen {color} target is no longer measurable')
         return min(measured, key=lambda m: np.hypot(m['base_forward_m']-near[0], m['base_lateral_m']-near[1]))
     if pick in ('left', 'right'):
         centre = lambda i: stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] / 2
         regions = [(min if pick == 'left' else max)(regions, key=centre)]  # image left is robot left
     if len(regions) != 1:
-        raise ValueError(f'Expected one blue region; found {len(regions)} (say left or right)')
+        raise ValueError(f'Expected one {color} region; found {len(regions)} (say left or right)')
     return measure(regions[0], labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation)
 
 
 def measure(idx, labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation):
     x, y, w, h, area = map(int, stats[idx])
     if x == 0 or y == 0 or x+w >= rgb.shape[1] or y+h >= rgb.shape[0]:
-        raise ValueError('Blue region is clipped at frame edge')
+        raise ValueError('Target region is clipped at frame edge')
     # Ignore depth interpolation close to colour boundaries.
     mask = cv2.erode(np.uint8(labels == idx), np.ones((7, 7), dtype=np.uint8)).astype(bool)
     rows, cols = np.where(mask)
     z = depth_mm[mask].astype(float) / 1000
     valid = (z >= .25) & (z <= 3.)
     if not len(z) or valid.mean() < .6:
-        raise ValueError('Insufficient valid depth on the blue region')
+        raise ValueError('Insufficient valid depth on the target region')
     z, rows, cols = z[valid], rows[valid], cols[valid]
     if np.ptp(np.quantile(z, [.1, .9])) > .15:
-        raise ValueError('Blue region spans inconsistent ranges')
+        raise ValueError('Target region spans inconsistent ranges')
     optical = np.array([(cols-cx)*z/fx, (rows-cy)*z/fy, z])
     base = rotation @ optical + np.asarray(translation)[:, None]
     return {'box_xywh':[x,y,w,h], 'pixels':area, 'valid_depth_fraction':float(valid.mean()),
@@ -71,7 +83,7 @@ def quaternion_matrix(q):
     return np.eye(3) + 2 * (q[3]*cross + cross @ cross)
 
 
-def sample(pick=None, near=None):
+def sample(pick=None, near=None, color='blue'):
     import rclpy
     from rclpy.time import Time
     from rclpy.qos import qos_profile_sensor_data
@@ -121,7 +133,7 @@ def sample(pick=None, near=None):
                 q = t.rotation
                 result = locate(frame,depth,(info.k[0],info.k[4],info.k[2],info.k[5]),
                                 quaternion_matrix([q.x,q.y,q.z,q.w]),[t.translation.x,t.translation.y,t.translation.z],
-                                pick=pick, near=near)
+                                pick=pick, near=near, color=color)
                 result['capture_age_s'] = (node.get_clock().now().nanoseconds-stamp)/1e9
                 if result['capture_age_s']>.25:
                     raise ValueError('RGB-D result exceeded freshness deadline')
