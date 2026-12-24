@@ -1,6 +1,6 @@
 """Navigation baselines on identical held-out simulated-LiDAR scenes (seeds 900000+, 100 per kind).
 
-python -m navigation.compare_baselines OUTDIR [--n 100] [--workers 14]
+python -m navigation.compare_baselines OUTDIR [--n 100] [--workers 14] [--experts NPZ --arms experts_safety ...]
 """
 import argparse, json, math
 from multiprocessing import Pool
@@ -12,6 +12,7 @@ from .control import DistilledMPC, ExpertsPolicy, StudentPolicy, student_observa
 RUNS = Path(__file__).parent / 'runs'
 KINDS = distill.KINDS + ('gap',)
 W = None
+EXPERTS = RUNS / 'rl_experts_v2/experts.npz'  # --experts swaps in another training seed
 
 
 def goal_reference(reference, state, route, cfg):
@@ -54,10 +55,10 @@ ARMS = {
     'student_check': lambda mpc: DistilledMPC(mpc, StudentPolicy(RUNS / 'distill_v1/student.npz')),
     'single_rl_alone': lambda mpc: Direct(driver()),
     'single_rl_safety': lambda mpc: DistilledMPC(mpc, driver(), fallback_to_proposal=True),
-    'experts_alone': lambda mpc: Direct(ExpertsPolicy(RUNS / 'rl_experts_v2/experts.npz')),
-    'experts_safety_no_escape': lambda mpc: DistilledMPC(mpc, ExpertsPolicy(RUNS / 'rl_experts_v2/experts.npz'),
+    'experts_alone': lambda mpc: Direct(ExpertsPolicy(EXPERTS)),
+    'experts_safety_no_escape': lambda mpc: DistilledMPC(mpc, ExpertsPolicy(EXPERTS),
                                                          fallback_to_proposal=True, stall_ticks=10**9),
-    'experts_safety': lambda mpc: DistilledMPC(mpc, ExpertsPolicy(RUNS / 'rl_experts_v2/experts.npz'), fallback_to_proposal=True),
+    'experts_safety': lambda mpc: DistilledMPC(mpc, ExpertsPolicy(EXPERTS), fallback_to_proposal=True),
 }
 
 
@@ -97,11 +98,17 @@ def table(rows):
 
 
 def main():
+    global EXPERTS
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('out', type=Path)
     p.add_argument('--n', type=int, default=100)
     p.add_argument('--workers', type=int, default=14)
+    p.add_argument('--experts', type=Path, default=EXPERTS)
+    p.add_argument('--arms', nargs='+', choices=list(ARMS), default=list(ARMS))
     a = p.parse_args()
+    EXPERTS = a.experts  # set before the Pool forks, so workers see it
+    for arm in set(ARMS) - set(a.arms):
+        del ARMS[arm]
     a.out.mkdir(parents=True, exist_ok=True)
     jobs = [(arm, k, 900000 + i) for arm in ARMS for k in KINDS for i in range(a.n)]
     with Pool(a.workers, initializer=init) as pool:

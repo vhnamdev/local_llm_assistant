@@ -6,7 +6,7 @@ Same scenes, safety layer and reward as navigation/train_rl_driver.py (the singl
      reward adds a clearance term.
   3. Coordinator: 43 inputs + both advices, PF/OA frozen, all scenes; per axis scores [PF, OA, STOP].
 Every MPC override costs reward. Output experts.npz loads with control.ExpertsPolicy.
-Usage: python -m navigation.train_rl_experts OUTDIR [--workers 14]"""
+Usage: python -m navigation.train_rl_experts OUTDIR [--workers 14] [--seed 0]"""
 import argparse, json, time
 from collections import deque
 from multiprocessing import Pool
@@ -124,7 +124,7 @@ def alone(args):
     return episode(task, kind, seed, Direct())
 
 
-def train_stage(pool, stage, actor, frozen, rounds, episodes, out, log, bc_target=None):
+def train_stage(pool, stage, actor, frozen, rounds, episodes, out, log, bc_target=None, seed=0):
     n_in, n_out, _, kinds = STAGES[stage]
     prefix = stage + '_'
     q1, q2, t1, t2 = (Critic(n_in, n_out, 256) for _ in range(4))
@@ -132,10 +132,10 @@ def train_stage(pool, stage, actor, frozen, rounds, episodes, out, log, bc_targe
     for net in (actor, q1, q2, t1, t2) + ((bc_target,) if bc_target is not None else ()):
         net.to(DEV)
     a_opt, q_opt = torch.optim.Adam(actor.parameters(), 3e-4 if bc_target is None else 1e-4), torch.optim.Adam([*q1.parameters(), *q2.parameters()], 3e-4)
-    replay, rng, alpha, best = deque(maxlen=300_000), np.random.default_rng(len(stage)), .01, None
+    replay, rng, alpha, best = deque(maxlen=300_000), np.random.default_rng(len(stage) + 1000 * seed), .01, None
     for r in range(rounds):
         started = time.time(); w = {**frozen, **actor.export(prefix)}
-        results = pool.map(rollout, [(kinds[i % len(kinds)], 2_000_000 + 10_000 * len(log) + r * episodes + i, w, stage, True) for i in range(episodes)])
+        results = pool.map(rollout, [(kinds[i % len(kinds)], 2_000_000 + 10_000_000 * seed + 10_000 * len(log) + r * episodes + i, w, stage, True) for i in range(episodes)])
         new = [t for _, rows in results for t in rows]; replay.extend(new)
         bc = max(.2, 1. - r / 60) if bc_target is not None else 0.
         losses = []
@@ -181,14 +181,15 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('out'); p.add_argument('--workers', type=int, default=14); p.add_argument('--episodes', type=int, default=28)
     p.add_argument('--rounds', type=int, nargs=3, default=(40, 100, 100), metavar=('PF', 'OA', 'CO')); p.add_argument('--eval', type=int, default=100)
+    p.add_argument('--seed', type=int, default=0, help='0 reproduces rl_experts_v2; others shift init, replay sampling and training scenes')
     a = p.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    torch.manual_seed(0); torch.set_num_threads(4)
+    torch.manual_seed(a.seed); torch.set_num_threads(4)
     log, frozen = [], {}
     with Pool(a.workers, initializer=init) as pool:
-        frozen.update(train_stage(pool, 'pf', Net(7, 2, 64), frozen, a.rounds[0], a.episodes, out, log))
-        frozen.update(train_stage(pool, 'oa', from_student(), frozen, a.rounds[1], a.episodes, out, log, bc_target=from_student().requires_grad_(False)))
-        frozen.update(train_stage(pool, 'co', Net(47, 6, 64), frozen, a.rounds[2], a.episodes, out, log))
+        frozen.update(train_stage(pool, 'pf', Net(7, 2, 64), frozen, a.rounds[0], a.episodes, out, log, seed=a.seed))
+        frozen.update(train_stage(pool, 'oa', from_student(), frozen, a.rounds[1], a.episodes, out, log, bc_target=from_student().requires_grad_(False), seed=a.seed))
+        frozen.update(train_stage(pool, 'co', Net(47, 6, 64), frozen, a.rounds[2], a.episodes, out, log, seed=a.seed))
         np.savez(out / 'experts.npz', **frozen)
         report = {'training': log}
         for kind in KINDS:
