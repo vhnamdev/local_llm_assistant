@@ -1,4 +1,5 @@
-"""Language baselines on the same held-out sentences: grammar, SLM, grammar->SLM (+grounding), few-shot LLMs (Ollama).
+"""Language baselines on the same held-out sentences: grammar, SLM, grammar->SLM (+grounding), few-shot LLMs (Ollama),
+LoRA LLMs (--ft) alone and as fallback when the SLM path abstains.
 
 PYTHONPATH=brain:. python -m evaluation.compare_planners OUTDIR [--per-category 50] [--llm qwen2.5:0.5b qwen3:8b]
 Exact match = the whole plan (skills, order, every argument) equals the label. Abstain = no plan ([]/None).
@@ -97,6 +98,17 @@ class Hybrid:  # deployed order: grammar first, SLM only when grammar has no pla
         return plan
 
 
+class Fallback:  # fast path first; the slow LLM only when it abstains, grounded like the deployed path
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+    def __call__(self, text):
+        plan = self.first(text)
+        if plan:
+            return plan
+        plan = self.second(text)
+        return [] if plan and invented(plan, text) else plan
+
+
 SYSTEM = """You turn a spoken robot command into a JSON plan for a mobile robot. Reply with {"plan": [...]} only.
 Skills and arguments:
 - move {direction: forward|backward, distance_cm: int}
@@ -174,15 +186,19 @@ def main():
                 'validation_harder_templates': sample(z, 'validation', a.per_category)}
         shots = sample(z, 'train', a.shots, seed=1)
     arms = {}
-    if not a.only_new:
+    if not a.only_new or a.ft:
         grammar, slm = Grammar(), Slm()
+    if not a.only_new:
         arms = {'grammar_only': grammar, 'slm_only': slm, 'grammar_then_slm': Hybrid(grammar, slm, False),
                 'grammar_then_slm_grounded': Hybrid(grammar, slm, True)}
         arms.update({f'llm_{m}_{len(shots)}shot': Llm(m, shots) for m in a.llm})
     for run in a.ft:
         from training.finetune_llm_planner import FinetunedPlanner
         info = json.loads((run / 'run.json').read_text())
-        arms[f"llm_{info['base'].split('/')[-1]}_lora_{info['rows']}rows"] = FinetunedPlanner(run).plan
+        name, llm = f"llm_{info['base'].split('/')[-1]}_lora_{info['rows']}rows", FinetunedPlanner(run).plan
+        arms[name] = llm
+        arms[f'slm_then_{name}'] = Fallback(slm, llm)
+        arms[f'grammar_then_slm_grounded_then_{name}'] = Fallback(Hybrid(grammar, slm, True), llm)
     report = json.loads((a.out / 'report.json').read_text()) if (a.out / 'report.json').exists() else {}
     for name, planner in arms.items():
         for split, rows in sets.items():
