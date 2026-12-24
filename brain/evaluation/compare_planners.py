@@ -53,15 +53,18 @@ def normal(plan):
     return [{'skill': s['skill'], 'args': fix(s.get('args') or {})} for s in plan]
 
 
-def invented(plan, text):
-    """Target words (colour/object/landmark/clothing) the planner emitted that were never said."""
+def invented(plan, text, fuzzy=False):
+    """Target words (colour/object/landmark/clothing) the planner emitted that were never said; fuzzy = the deployed
+    grounding, which also accepts a close mishearing (the reported invented_target metric stays literal)."""
+    from inference.mission_adapter import heard_like
     heard = set(re.findall(r"[a-z0-9']+", text.casefold()))
+    said = (lambda w: heard_like(w, heard)) if fuzzy else heard.__contains__
     bad = []
     def walk(node):
         for k, v in node.items():
             if isinstance(v, dict):
                 walk(v)
-            elif k in ('color', 'object', 'landmark', 'item') and v != 'any' and not set(str(v).split()) <= heard:
+            elif k in ('color', 'object', 'landmark', 'item') and v != 'any' and not all(map(said, str(v).split())):
                 bad.append(v)
     for s in plan or []:
         walk(s['args'])
@@ -104,7 +107,7 @@ class Confident:  # deployed SLM path: grounded, and a low-confidence plan count
         self.s, self.floor = slm, CONFIDENT
     def __call__(self, text):
         plan, conf = self.s.m.scored([text])[0]
-        return [] if conf < self.floor or plan and invented(plan, text) else plan
+        return [] if conf < self.floor or plan and invented(plan, text, fuzzy=True) else plan
 
 
 class Fallback:  # fast path first; the slow LLM only when it abstains, grounded like the deployed path

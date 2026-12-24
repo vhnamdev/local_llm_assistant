@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from ear.zipformer import ZipformerEar
-from inference.mission_adapter import MissionAdapter
+from inference.mission_adapter import MissionAdapter, heard_like
 from navigation.hardware_io import JsonClient, SERVICE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,7 +159,7 @@ NUMBER_WORDS = {'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 
 
 
 def grounded(plan, text):
-    """Every colour/object/landmark/clothing word the model emits must be in what was heard (blocks invented targets)."""
+    """Every colour/object/landmark/clothing word the model emits must be (close to) what was heard (blocks invented targets)."""
     heard = set(re.findall(r"[a-z0-9']+", text.casefold()))
     # a move needs a spoken amount: the model invented "forward 1 cm" for "hold your position, I am checking ..."
     if any(step['skill'] == 'move' for step in plan) and not (heard & NUMBER_WORDS or any(w.isdigit() for w in heard)):
@@ -170,7 +170,7 @@ def grounded(plan, text):
                 yield from leaves(value)
             elif key in ('color', 'object', 'landmark', 'item') and value != 'any' or key == 'position' and value in ('left', 'right'):
                 yield value
-    return all(set(str(v).split()) <= heard for step in plan for v in leaves(step['args']))
+    return all(heard_like(w, heard) for step in plan for v in leaves(step['args']) for w in str(v).split())
 
 
 def learned_plan(path, text):

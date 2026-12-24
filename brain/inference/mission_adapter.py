@@ -19,6 +19,13 @@ HUES = set(COLORS) - {'any'}
 FILLERS = {'uh', 'um', 'uhm', 'er', 'ah', 'hmm', 'okay', 'ok', 'so', 'like', 'nimo', 'robot', 'hey', 'hi', 'hello', 'please', 'thanks'}
 
 
+def heard_like(word, heard):
+    """A planned target word counts as heard if said, or if a heard word with the same first letter is close (ASR
+    'blew' -> 'blue', 'cop' -> 'cup'); the first letter keeps 'bed' from passing as 'red'. Cutoff as in corrections()."""
+    import difflib
+    return word in heard or any(w[:1] == word[:1] and difflib.SequenceMatcher(None, word, w).ratio() >= .6 for w in heard)
+
+
 def grammar_words():
     """Every word the command grammar can accept, read from the grammar itself."""
     from inference import command_input
