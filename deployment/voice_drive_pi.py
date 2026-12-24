@@ -175,9 +175,10 @@ def grounded(plan, text):
 
 def learned_plan(path, text):
     """Seq2seq planner output in the executor's step shape; None when the model output is malformed."""
-    from training.train_mission_seq2seq import MissionPlanner
-    plan = MissionPlanner(path).plan(text)
-    if plan is None or not grounded(plan, text):
+    from training.train_mission_seq2seq import CONFIDENT, MissionPlanner
+    plan, confidence = MissionPlanner(path).scored([text])[0]
+    # unsure (often a misheard word from accented speech): better to beep and be asked again than to drive
+    if plan is None or confidence < CONFIDENT or not grounded(plan, text):
         return None
     steps = []
     for step in plan:
@@ -209,11 +210,12 @@ def main():
             heard=ear.transcribe(args.wav)['text']
         finally:
             ear.close()
-    # Grammar first: it rejected 100% of held-out non-commands; the model only 50% (REPORT.md).
-    plan, corrected = MissionAdapter(args.adapter).plan_corrected(heard)
-    source = 'grammar'
-    if not plan and args.planner.exists():
+    # Model first: grammar-first lost 14/500 held-out plans to partial parses (dropped size/relation, invented colour)
+    # and won none; the v3 model acts on 0-1/50 non-commands (planner_baselines_v1). Grammar only without a model.
+    if args.planner.exists():
         plan, source, corrected = learned_plan(args.planner, heard) or [], 'model', None
+    else:
+        (plan, corrected), source = MissionAdapter(args.adapter).plan_corrected(heard), 'grammar'
     print(json.dumps({'heard':heard,'planner':source,**({'corrected':corrected} if corrected else {}),'plan':plan}),flush=True)
     # Whole plan is checked before any motion; the RGB-D locator finds a target by colour only (the noun is not checked).
     if not plan or any(step['skill'] not in ('turn','move','stop','stay','approach_object') or

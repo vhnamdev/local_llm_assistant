@@ -1,5 +1,5 @@
 """Language baselines on the same held-out sentences: grammar, SLM, grammar->SLM (+grounding), few-shot LLMs (Ollama),
-LoRA LLMs (--ft) alone and as fallback when the SLM path abstains.
+the deployed confident SLM, LoRA LLMs (--ft) alone and as fallback when the SLM path abstains.
 
 PYTHONPATH=brain:. python -m evaluation.compare_planners OUTDIR [--per-category 50] [--llm qwen2.5:0.5b qwen3:8b]
 Exact match = the whole plan (skills, order, every argument) equals the label. Abstain = no plan ([]/None).
@@ -98,6 +98,15 @@ class Hybrid:  # deployed order: grammar first, SLM only when grammar has no pla
         return plan
 
 
+class Confident:  # deployed SLM path: grounded, and a low-confidence plan counts as no plan (the robot beeps 'unsure')
+    def __init__(self, slm):
+        from training.train_mission_seq2seq import CONFIDENT
+        self.s, self.floor = slm, CONFIDENT
+    def __call__(self, text):
+        plan, conf = self.s.m.scored([text])[0]
+        return [] if conf < self.floor or plan and invented(plan, text) else plan
+
+
 class Fallback:  # fast path first; the slow LLM only when it abstains, grounded like the deployed path
     def __init__(self, first, second):
         self.first, self.second = first, second
@@ -190,7 +199,8 @@ def main():
         grammar, slm = Grammar(), Slm()
     if not a.only_new:
         arms = {'grammar_only': grammar, 'slm_only': slm, 'grammar_then_slm': Hybrid(grammar, slm, False),
-                'grammar_then_slm_grounded': Hybrid(grammar, slm, True)}
+                'grammar_then_slm_grounded': Hybrid(grammar, slm, True),
+                'slm_grounded_confident': Confident(slm)}
         arms.update({f'llm_{m}_{len(shots)}shot': Llm(m, shots) for m in a.llm})
     for run in a.ft:
         from training.finetune_llm_planner import FinetunedPlanner

@@ -91,18 +91,26 @@ class Planner(nn.Module):
         return self.decode(self.encode(src), src, tgt)
 
     @torch.no_grad()
-    def greedy(self, src):
+    def greedy(self, src, confidence=False):
+        """Greedy tokens; with confidence also the lowest probability of any chosen token per row."""
         memory = self.encode(src)
         out = torch.ones(src.shape[0], 1, dtype=torch.long, device=src.device)
         done = torch.zeros(src.shape[0], dtype=torch.bool, device=src.device)
+        lowest = torch.ones(src.shape[0], device=src.device)
         for _ in range(MAX_TGT - 1):
-            nxt = self.decode(memory, src, out)[:, -1].argmax(-1)
+            top, nxt = self.decode(memory, src, out)[:, -1].softmax(-1).max(-1)
+            lowest = torch.where(done, lowest, torch.minimum(lowest, top))
             nxt[done] = 0
             out = torch.cat([out, nxt[:, None]], 1)
             done |= nxt == 2
             if done.all():
                 break
-        return out[:, 1:]
+        return (out[:, 1:], lowest) if confidence else out[:, 1:]
+
+
+# Below this lowest-token probability the robot treats the plan as unheard and beeps 'unsure'. Chosen on the
+# validation (harder-template) sentences: confidently-acted wrong plans 74 -> 36 for 21/322 correct ones rejected.
+CONFIDENT = .9
 
 
 class MissionPlanner:
@@ -112,16 +120,21 @@ class MissionPlanner:
         self.vocab = ckpt['vocab']; self.model = Planner(len(self.vocab), **ckpt['arch']).to(device).eval()
         self.model.load_state_dict(ckpt['model']); self.device = device
 
-    def plans(self, texts):
+    def scored(self, texts):
+        """[(plan, confidence)]: confidence = lowest token probability of the greedy plan (low = unsure)."""
         src = pad([src_ids(t) for t in texts]).to(self.device)
         result = []
-        for row in self.model.greedy(src).tolist():
+        rows, lowest = self.model.greedy(src, confidence=True)
+        for row, conf in zip(rows.tolist(), lowest.tolist()):
             toks = [self.vocab[i] for i in row[:row.index(2)]] if 2 in row else None
             try:
-                result.append(tokens_plan(toks) if toks is not None else None)
+                result.append((tokens_plan(toks) if toks is not None else None, conf))
             except ValueError:
-                result.append(None)
+                result.append((None, conf))
         return result
+
+    def plans(self, texts):
+        return [plan for plan, _ in self.scored(texts)]
 
     def plan(self, text):
         return self.plans([text])[0]
