@@ -70,9 +70,10 @@ compute time per tick (5 ms against 35 ms on a workstation).
 | Recorded sentences that must not move the robot | 8 of 8 rejected |
 | Single moves of 50 cm to 1 m (n=15) | largest error 1.6 cm |
 | Single turns (n=10) | mean error 0.99°, largest 2.4° |
-| 2 m around an obstacle, all runs | 18 of 18 reached the goal, no contact reported |
-| - both passages at least 57 cm, undisturbed | 15 of 15 (forward 9 of 9, backward 5 of 6) |
-| - one passage of 53 cm beside a box | 2 of 2, the robot stopped itself |
+| 2 m around an obstacle, all runs | 14 of 18 reached the goal, no contact reported |
+| - both passages at least 57 cm, undisturbed | 14 of 15 (forward 9 of 9, backward 5 of 6) |
+| - disturbed by a person walking past | 0 of 1 |
+| - one passage of 53 cm beside a box | 0 of 2, the robot stopped itself |
 | "Go to the blue object" | 3 of 3 reached (the first was reported as a failure; fixed) |
 | Exploration | 2 valid runs, 21.4 and 16.1 m² mapped, chair feet touched |
 
