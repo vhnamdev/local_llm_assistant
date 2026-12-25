@@ -1,48 +1,96 @@
-# NIMO — Local Robot Assistant
+# NIMO: a voice-commanded mobile robot on a Raspberry Pi 5
 
-NIMO is a local robot assistant combining a custom small language model,
-speech recognition, computer vision, navigation, and Rust tools. The project
-aims to process commands on constrained hardware while keeping each module
-independently testable and measurable.
+NIMO turns an English sentence into a checked sequence of robot skills and drives a
+mecanum robot around obstacles. Speech recognition, mission planning and navigation
+all run on the robot's Raspberry Pi 5, without a cloud service.
 
-**Status:** Ear + SLM + CV have been deployed and benchmarked on a Raspberry Pi 5
-with 16GB RAM. The find → approach → grasp → return workflow is a simulation
-prototype; autonomous retrieval of a physical object has not been demonstrated.
+**Status (25 December 2026):** tested on the real robot in one room, with one speaker.
+Moving, turning, going around an obstacle, approaching a coloured target and exploring
+work within the limits listed below. There is no working arm: picking up objects exists
+only in simulation.
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-    A[Laptop microphone] --> B[SSH / PCM16 WAV]
-    B --> C[Ear: streaming ASR]
-    C --> D[Command compaction and validation]
-    D --> E[Preloaded SLM + Decision]
-    E --> F[Rust Skills / Tools]
-    F --> G[Plan results and nonverbal emotion sounds]
-    H[Pi ROS camera] --> I[CV: detector and bounding boxes]
-    J[ResourceAgent: task and CPU budget] -. admits compute .-> C
-    J -. schedules compute .-> I
-    J -. admits compute .-> E
-    J -. admits compute .-> K[Navigation and arm compute]
+    A[Speech] --> B[Zipformer ASR, INT8]
+    B --> C[Byte-level planner, 6.5 M parameters]
+    C --> D[Confidence gate and grounding check]
+    D -->|unsure| E[Beep, stay still]
+    D -->|accepted| F[Skills: move, turn, approach, stop]
+    G[RGB-D camera] --> F
+    F --> H[RL experts propose a velocity]
+    I[LiDAR and RF2O odometry] --> H
+    H --> J[MPC safety layer: check over 2 s, replan if unsafe]
+    J --> K[Mecanum base]
 ```
 
-- **Ear:** streaming Zipformer INT8 for English, with Whisper.cpp available as
-  a separate backend. The transcript is delivered before SLM planning finishes.
-- **Brain:** a custom SLM and Decision Model with a current combined budget of
-  **4,959,656 parameters**. ASR, CV, and RL models are accounted for separately.
-- **Eye:** a mixed-INT8 YOLO detector retaining object classes and bounding boxes.
-- **Navigation:** waypoints → PF/OA/Coordinator → MPC → motor command limits.
-  The new A* planner generates detours through a known metric map.
-- **Arm/fetch:** forward kinematics, position-only inverse kinematics, joint
-  trajectory candidates, and mission states tested with a provisional model
-  containing five positioning joints and a gripper.
-- **Mouth:** nonverbal emotion sounds, without text-to-speech.
+- **Planner:** an encoder-decoder Transformer that reads bytes and writes a skill
+  sequence. A plan runs only if every token has probability of at least 0.9 and its
+  colours, sides and numbers were actually heard.
+- **Navigation:** three SAC experts (path following, obstacle avoidance, coordinator)
+  propose a velocity. The MPC executes it only if the 17 x 21 cm body keeps a 5 cm margin.
+- **Target approach:** colour segmentation with depth, six colours.
+- **Area skills:** frontier exploration, returning home and named places, on a map built
+  while driving. Its rule for avoiding swivel-chair feet is tested in simulation only.
+- **Motions have no time limit.** They end on arrival, on a stop request, or when a safety
+  or progress check fails.
 
-The SLM loads **before the runtime announces readiness** and stays in RAM for
-that session. It waits while Ear transcribes, then runs once the parser accepts
-the command. CV continues at 640px; new 960px passes wait until voice processing
-has been idle for one second and the CPU budget permits it. By default, the client only plans motion and does
-not connect to a motor backend.
+## Results
+
+### Language: 500 held-out and 500 harder sentences
+
+| Planner | Exact plan (%) | Correct when it acts (%) |
+| --- | ---: | ---: |
+| Qwen3-8B, 20 examples | 61.8 / 64.2 | 63.3 / 64.5 |
+| Qwen2.5-0.5B, fine-tuned on the same data | 95.2 / 75.2 | 94.7 / 74.1 |
+| NIMO planner (76 times fewer parameters) | 93.6 / 75.8 | 98.6 / 74.8 |
+| **NIMO planner with gate and grounding (deployed)** | 91.2 / 71.2 | **99.75 / 89.2** |
+
+Median planning time on the Pi 5 is 0.25 s on one core; the fine-tuned Qwen needs 2.6 s on
+four cores. The 0.9 threshold was chosen on the harder sentences, so the deployed row is
+optimistic there.
+
+### Navigation: 491 reachable simulated scenes
+
+| Controller | Reached | Contacts |
+| --- | ---: | ---: |
+| Three RL experts alone (3 seeds) | 66.5% | 3 to 24 |
+| MPC on every tick | 96.3% | 0 |
+| **RL experts with MPC safety layer (deployed, 3 seeds)** | **97.8 ± 0.7%** | **0** |
+
+The deployed controller is on par with MPC on every tick, at about one seventh of the median
+compute time per tick (5 ms against 35 ms on a workstation).
+
+### Real robot, 25 December 2026
+
+| Test | Result |
+| --- | --- |
+| Recorded spoken movement commands | 19 of 27 understood, 4 declined, 4 run with a wrong number |
+| Recorded sentences that must not move the robot | 8 of 8 rejected |
+| Single moves of 50 cm to 1 m (n=15) | largest error 1.6 cm |
+| Single turns (n=10) | mean error 0.99°, largest 2.4° |
+| 2 m around an obstacle, all runs | 14 of 18 reached the goal, no contact reported |
+| - both passages at least 57 cm, undisturbed | 14 of 15 (forward 9 of 9, backward 5 of 6) |
+| - disturbed by a person walking past | 0 of 1 |
+| - one passage of 53 cm beside a box | 0 of 2, the robot stopped itself |
+| "Go to the blue object" | 3 of 3 reached (the first was reported as a failure; fixed) |
+| Exploration | 2 valid runs, 21.4 and 16.1 m² mapped, chair feet touched |
+
+Errors compare the robot's own LiDAR scans before and after a motion; no tape measurements
+were made. The split by passage width was made after the runs, and many obstacle runs share
+nearly the same scene.
+
+### Known limits
+
+- Passages near 53 cm beside a large object are not passed.
+- The LiDAR misses objects lower than roughly 21 to 25 cm, such as swivel-chair feet.
+- Misheard numbers that form another valid command are executed.
+- One speaker, one room, one session.
+
+Aggregates are in [results/latest.json](results/latest.json) under `final_results`; its older
+entries describe the December 12 to 15 system. Raw logs, recordings, datasets, model weights
+and tests are not in this repository.
 
 ## ResourceAgent scheduling
 
@@ -73,129 +121,6 @@ The running legacy motor service is preserved. New voice sessions use a local
 coordinator with it; the updated service exposes shared coordination after its
 next permitted restart. Mission-phase integration is verified in the research
 fetch workflow; physical fetching remains unavailable.
-
-## Current prerequisite work (December 15)
-
-The owner has repaired/replaced LiDAR; a stationary recheck finds at least 98.2%
-valid scan points. Tape-measured odometry is still pending, so pointing turns,
-physical approach and retrieval are not accepted. The owner has deferred ground
-trials. Arm geometry and calibration remain unknown.
-
-The resident voice session now serves its own annotated camera frames at
-`127.0.0.1:8090`. `eye_view live` reuses the session's detector; a second camera
-session or clip capture is refused while the camera is owned. CV has lower CPU
-priority than control/sensors and continues during speech. From the laptop:
-
-```bash
-ssh -N -L 8090:127.0.0.1:8090 pi@raspberrypi.local
-```
-
-Start the usual `ear/laptop_audio.py --robot --cv-threads 1` session in another
-terminal, then open `http://localhost:8090`. No separate detector is needed.
-Frames show actual classes, boxes, confidence and age at publication. A frozen
-image is stale; this view does not supply calibrated distance.
-
-67 PC checks and an installed stationary camera/prerecorded-audio smoke pass.
-Detection delivers 2.97 Hz, including 24 observations during voice; camera age
-p95 678 ms still exceeds 250 ms. No driving or odometry accuracy result is claimed.
-Busy polling was not confirmed; bridge/driver code and motion guards are unchanged.
-Local evidence and rollback: `deployment/runs/2026-12-15/phase0/REPORT.md`.
-
-### Full available compute load (December 15)
-
-Stationary Pi measurement with continuous recorded voice, live camera/MJPEG,
-actual frozen RL/MPC at a 10 Hz target with 72 synthetic obstacles, and existing
-ROS/sensor/motor services:
-
-| CV threads | Mean whole-host CPU | Peak sampled CPU | Numeric control rate |
-| --- | ---: | ---: | ---: |
-| 1 | 91.3% | 98.3% | 9.89 Hz |
-| 2 | 92.0% | 97.1% | 9.95 Hz |
-
-Each configuration processes 16 WAVs over 27–28 seconds, after warmup.
-No control compute exceeds 250 ms; some exceed the 100 ms period. Camera
-remains about 2.5 Hz, with source-age p95 664–695 ms. Tracked AI/control PSS peaks
-at 1.06–1.08 GiB, with zero swap. Numeric feedback and commands stay inside the
-benchmark; no real movement, calibrated arm or end-to-end hardware acceptance.
-Local raw results and limits: `deployment/runs/2026-12-15/full_load/REPORT.md`.
-
-## Latest improvements and measurements
-
-The December 14 update keeps the selected model weights and action schema.
-The updated audio, vision, waypoint, and no-arm mission sources are installed
-on the Pi. Older files were retained for rollback; the software/performance
-verification issued no motor or servo commands.
-
-A subsequent owner-supervised test with lifted wheels confirmed all four wheels
-rotated and stopped during a bounded pulse. It exposed a missing native board
-node, which is now restored; arming also checks for the board's motor subscriber.
-This verifies limited actuator operation, not ground navigation. The LiDAR fault
-recorded then is superseded by the December15 recheck above; odometry ground
-truth and physical navigation acceptance are still pending.
-
-| Area | Measured change | Scope |
-| --- | --- | --- |
-| Audio parser and guards | 13/20 → 20/20 eligible commands; 22/25 overall | Repair check on the consumed user set, **not fresh holdout accuracy** |
-| Live camera | Approximately 4.2 → 4.8 delivered detections/s | Pi 5, 1 → 2 detector threads; unchanged mixed-INT8 model and 640/960 inputs |
-| Static-map navigation | RL+MPC: 96.4% → 99.4%; MPC: 96.5% → 99.7% | A* detours; 1,000 fresh matched simulated scenes per configuration |
-| No-arm mission | Search → approach → stop → verify target → complete | Real SLM/Rust and numerical RL/MPC on Pi; oracle target position |
-
-The parser now recognizes additional bounded motion paraphrases, clockwise
-turns, and quarter turns. Stop/stay commands have a direct path. Metric neural
-predictions must still match the parsed direction and value; motion confirmation
-is unchanged. Unsupported lateral movement, 40cm, and bottle requests are
-explicitly rejected. The 25 supplied commands have already been used for error
-analysis; a new human holdout is required to measure generalization. Selected
-SLM and Decision weights are unchanged; these repairs do not establish a neural
-accuracy gain or a benefit from Decision.
-
-Camera measurements use three sessions per thread setting, 16 prerecorded
-short clips per session, live ROS RGB, and a concurrent synthetic RL/MPC load.
-The controller has no motor interface. Two detector threads improve vision at
-an audio/CPU cost:
-
-| Metric | 1 CV thread | 2 CV threads, current default |
-| --- | ---: | ---: |
-| Server transcript release p95 | 1.50s | 1.84s |
-| Full reply p95 | 2.05s | 2.48s |
-| Delivered detection results/s, across sessions | 4.15–4.26 | 4.78–4.84 |
-| Camera result age p95, across sessions | 381–427ms | 348–355ms |
-| Mean whole-host CPU, across sessions | 73–75% | 85–86% |
-
-Sampled summed PSS for Ear/SLM, CV, and control stays around 1.1GiB, with zero
-swap. All transcripts match standalone outputs; this measures stability, not
-ASR accuracy. Two threads produced four controller compute times over 100ms,
-none over 250ms; sensor IO and motor transmission are excluded. Camera age
-**still exceeds the 250ms target**. Smaller detector inputs were rejected after
-losing recall on the existing development smoke data. Use `--cv-threads 1` on
-the laptop client or Pi server to prioritize voice.
-
-Latency starts with a WAV already resident on the Pi. It excludes recording,
-endpoint detection, upload, and SSH delivery. Clips are 2.4–5.825s, reused across
-sessions; they do not establish long-conversation performance. A separate final
-16-request integrated smoke and post-installation command/mission checks also
-passed on the Pi.
-
-The navigation comparison uses 400 single-static, 400 three-static-circle,
-and 200 crossing scenes, exact metric state, unchanged limits, and a 30s
-horizon. A* preserves mandatory waypoints and applies only to known static maps;
-dynamic scenes retain the original local controller. RL+MPC timeouts decrease
-from 36 to 6; MPC timeouts from 35 to 3. No collisions were observed in the
-4,000 outcomes. These results support adding detours, **not an RL advantage over
-MPC or safe physical driving**. Planning cannot block the emergency-stop lock
-or extend the sensor freshness limit.
-
-The no-arm mode requires a stationary base and a fresh matching target before
-reporting success. Missing, stale, or moved targets do not complete the mission.
-The demo uses a fixed oracle scene; live bounding boxes are not yet converted
-to calibrated metric world coordinates. Real autonomous approach, grasping,
-and delivery remain unverified. The physical arm's DOF, dimensions, and limits
-remain unconfirmed.
-
-See [results/latest.json](results/latest.json) for current aggregates and the
-separately scoped frozen paper pilot. Local reports, raw predictions, plots,
-logs, and tests remain ignored; the public aggregate alone is insufficient to
-reproduce the experiments.
 
 ## Getting started
 
@@ -268,37 +193,25 @@ Input must be PCM16 mono 16kHz WAV, at most 500KB. Choose a new output filename.
 The client uses an SSH connection to the installed Pi launcher; no cloud ASR
 service is required.
 
-### Supervised real-drive session
+### Drive the robot
 
-**Ground trials deferred by the owner:** LiDAR now returns valid measurements,
-but20/50cm tape trials and a measured90deg turn are still needed to diagnose
-RF2O versus wheel motion. Do not advance to pointing turns or autonomous
-approach before owner confirmation of the measured error.
+The robot needs its models, the MentorPi ROS container and the source on the Pi.
+[deployment/run_voice_mission_pi.sh](deployment/run_voice_mission_pi.sh) starts the motion
+service with the measured sensor frames (`--lidar-yaw-deg 0 --odom-yaw-deg 180`):
 
-When the owner is ready for supervised measurement, start the installed service
-in a separate laptop terminal and keep it open:
-
-```bash
-ssh pi@raspberrypi.local '~/nimo/motion --lidar-yaw-deg 180 --unknown-ray-m 1.5'
+```text
+run_voice_mission_pi.sh --start-service       start the motion service
+run_voice_mission_pi.sh command.wav           plan only
+run_voice_mission_pi.sh command.wav --drive   plan and drive
+run_voice_mission_pi.sh --area explore        explore and map
+run_voice_mission_pi.sh --stop-service        stop and restore the vendor motor nodes
 ```
 
-It requires the native motor-board driver and three distinct consecutive valid
-sensor samples before printing `ready`. The service retains a 0.06m/s speed
-limit and 250ms deadlines. Ctrl+C stops it and restores vendor motor writers.
-Install [deployment/run_motion_pi.sh](deployment/run_motion_pi.sh) as
-`~/nimo/motion` when preparing another Pi with the same asset/container layout.
+**Do not use `--lidar-yaw-deg 180`,** as earlier versions of this README said: it mirrors
+obstacles front to back. When you start [deployment/run_motion_pi.sh](deployment/run_motion_pi.sh)
+yourself, pass `--lidar-yaw-deg 0 --odom-yaw-deg 180 --unknown-ray-m 1.5`.
 
-After `ready`, use a second laptop terminal:
-
-```powershell
-py ear/laptop_audio.py --host pi@raspberrypi.local --robot --drive --cv-threads 1 --seconds 5
-```
-
-Begin with “Move forward ten centimeters” in a clear supervised area and type
-the exact direction/distance confirmation. Ctrl+C stops the client; S/Esc also
-stops motion on Windows. Microphone recording is turn-based: spoken stop is not
-an always-listening interrupt during movement. Do not treat this as autonomous
-retrieval or verified collision avoidance.
+Keep a person beside the robot, the floor clear of low objects, and stay out of its path.
 
 ### Check the planner and FK/IK on a PC
 

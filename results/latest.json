@@ -1,6 +1,6 @@
 {
   "schema": "nimo.latest-results.v1",
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-25",
   "measurements_date": "2026-12-12",
   "runtime": {
     "hardware": "Raspberry Pi5 Model B Rev1.1,16GB",
@@ -2485,6 +2485,110 @@
       "root_cause": "unconfirmed",
       "repair_success": false,
       "next_step": "Inspect connector and USB-UART wiring photos; verify supply and RX path using qualified bench measurements if needed."
+    }
+  },
+  "final_results": {
+    "date": "2026-12-25",
+    "language": {
+      "sentences": "500 held-out templates / 500 harder templates",
+      "exact_plan_percent": {
+        "grammar": [
+          11.2,
+          10.2
+        ],
+        "qwen2.5_0.5b_20shot": [
+          14.2,
+          9.2
+        ],
+        "qwen3_8b_20shot": [
+          61.8,
+          64.2
+        ],
+        "qwen2.5_0.5b_lora_same_data": [
+          95.2,
+          75.2
+        ],
+        "nimo_planner": [
+          93.6,
+          75.8
+        ],
+        "nimo_deployed_gate_and_grounding": [
+          91.2,
+          71.2
+        ]
+      },
+      "deployed_precision_when_acting_percent": [
+        99.75,
+        89.2
+      ],
+      "planner_parameters": 6539402,
+      "pi5_median_plan_ms": {
+        "nimo_planner_1_core": 251,
+        "qwen2.5_0.5b_lora_q4_4_cores": 2558
+      },
+      "limitation": "the 0.9 confidence threshold was chosen on the harder templates"
+    },
+    "navigation_simulation": {
+      "reachable_scenes": 491,
+      "reached_percent": {
+        "rl_experts_alone_3_seeds": 66.5,
+        "mpc_every_tick": 96.3,
+        "rl_experts_with_mpc_safety_layer_3_seeds": 97.8
+      },
+      "deployed_contacts": 0
+    },
+    "real_robot": {
+      "scope": "one room, one speaker (recorded voice replayed on the robot), one session",
+      "spoken_movement_commands": {
+        "n": 27,
+        "understood": 19,
+        "declined": 4,
+        "wrong_number_executed": 4
+      },
+      "sentences_that_must_not_move": {
+        "n": 8,
+        "rejected": 8
+      },
+      "single_moves": {
+        "n": 15,
+        "max_error_cm": 1.6
+      },
+      "single_turns": {
+        "n": 10,
+        "mean_error_deg": 0.99,
+        "max_error_deg": 2.4
+      },
+      "error_reference": "LiDAR scan matching, no tape measurement",
+      "obstacle_runs_2m": {
+        "n": 18,
+        "reached": 14,
+        "contacts_reported": 0,
+        "passages_at_least_57cm_undisturbed": {
+          "n": 15,
+          "reached": 14
+        },
+        "disturbed_by_person": {
+          "n": 1,
+          "reached": 0
+        },
+        "passage_53cm": {
+          "n": 2,
+          "reached": 0
+        }
+      },
+      "blue_target_approach": {
+        "n": 3,
+        "reached": 3,
+        "reported_as_success": 2
+      },
+      "exploration": {
+        "valid_runs": 2,
+        "mapped_m2": [
+          21.4,
+          16.1
+        ],
+        "touched_low_objects": true
+      }
     }
   }
 }
