@@ -93,7 +93,7 @@ def main():
               'audio_enabled':args.audio,'audio_output':'Original nonverbal WAV only; no TTS',
               'scope':'MuJoCo planar proxy, held arm without collision, ground-truth sensors; no motor hardware'}
     (args.report_dir/'manifest.json').write_text(json.dumps(manifest,indent=2))
-    commands=queue.Queue();completed=[];pending=[];active=None;future=None;future_kind=None;trail=[];tick=0;leg_steps=0;audio_state=None
+    commands=queue.Queue();completed=[];pending=[];active=None;future=None;future_kind=None;trail=[];tick=0;audio_state=None
     origin=time.monotonic();running=True;had_collision=False;minimum=clearance(world.state(),world.circles,tasks.config)
     events=(args.report_dir/'events.jsonl').open('x');traces=(args.report_dir/'trace.jsonl').open('x')
     def log(kind,**data):
@@ -165,7 +165,7 @@ def main():
                     elif text.startswith('/'):
                         print('Lệnh không hợp lệ. Nhập /help.',flush=True)
                     else:
-                        runtime.cancel();pending=[];active=None;leg_steps=0
+                        runtime.cancel();pending=[];active=None
                         log('USER_TO_SLM',text=text)
                         future=worker.submit(runtime.submit,text,state.copy(),world.circles.copy(),stamp=now,now=now,perception_valid=True)
                         future_kind='action'
@@ -173,7 +173,7 @@ def main():
                     try:answer=future.result()
                     except (ValueError,RuntimeError,OSError) as error:
                         answer={'accepted':False,'status':'rejected','error':str(error)}
-                    future=None;leg_steps=0
+                    future=None
                     if future_kind=='ear' and 'text' in answer:
                         log('EAR_TRANSCRIPT',**answer)
                         if not tasks.navigation.estop:
@@ -186,14 +186,11 @@ def main():
                         log('ACTION_RESULT',result=answer)
                         if not answer.get('accepted',False):pending=[];active=None
                 if future is None and pending and tasks.status!='running' and not tasks.navigation.estop:
-                    active=pending.pop(0);leg_steps=0
+                    active=pending.pop(0)
                     log('OPERATOR_TO_RUST',waypoint=active+1,goal=WAYPOINTS[active])
                     future=worker.submit(runtime.submit_waypoint,WAYPOINTS[active],state.copy(),world.circles.copy(),stamp=now,now=now)
                     future_kind='action'
                 command,info=runtime.command(state,world.circles,stamp=now,now=now,perception_valid=True)
-                if tasks.status=='running':leg_steps+=1
-                if leg_steps>300:
-                    runtime.cancel();tasks.status='timeout';info=tasks.snapshot();command=np.zeros(3)
                 if active is not None and future is None and tasks.status!='running':
                     log('WAYPOINT_END',waypoint=active+1,status=tasks.status,state=state.tolist())
                     if tasks.status=='complete':completed.append(active+1)

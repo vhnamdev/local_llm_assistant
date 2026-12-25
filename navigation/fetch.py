@@ -7,12 +7,12 @@ from .core import vector,rotation
 class FetchMission:
     hardware_ready=False
 
-    def __init__(self,request,return_pose,search_points,*,now,base_height_m,timeout=180.,sensor_timeout=.25,approach_only=False,resources=None):
+    def __init__(self,request,return_pose,search_points,*,now,base_height_m,sensor_timeout=.25,approach_only=False,resources=None):
         if not isinstance(request,dict) or set(request)!={'schema','object','color'} or request['schema']!='nimo.fetch.operator.v1':
             raise ValueError('Expected versioned operator fetch request; frozen SLM schema is unchanged')
         if request['object'] not in ('box','block','ball','cup','toy') or request['color'] not in ('yellow','red','blue','green'):
             raise ValueError('Unsupported operator target')
-        if not np.isfinite([now,timeout,sensor_timeout]).all() or timeout<=0 or not 0<sensor_timeout<=.25:
+        if not np.isfinite([now,sensor_timeout]).all() or not 0<sensor_timeout<=.25:
             raise ValueError('Invalid mission time limits')
         if type(approach_only) is not bool:raise ValueError('Approach-only mode must be boolean')
         self.approach_only=approach_only
@@ -22,7 +22,7 @@ class FetchMission:
         points=np.asarray(search_points,dtype=float)
         if points.ndim!=2 or points.shape[1]!=2 or len(points)==0 or not np.isfinite(points).all():raise ValueError('Expected ordered metric search points')
         self.search_points=points.copy();self.index=0;self.phase='search';self.target=None
-        self.deadline=now+timeout;self.sensor_timeout=sensor_timeout;self.last_now=now;self.history=['search'];self.approach=None
+        self.sensor_timeout=sensor_timeout;self.last_now=now;self.history=['search'];self.approach=None
         self.resources=resources
         if resources is not None:resources.set_phase('search')
 
@@ -34,8 +34,6 @@ class FetchMission:
         if not math.isfinite(now) or now<self.last_now:raise ValueError('Invalid/reversed mission clock')
         self.last_now=now
         if self.phase in ('cancelled','failed'):raise ValueError('Mission cancelled or failed')
-        if now>self.deadline and self.phase not in ('complete','cancelled','failed'):
-            self._transition('failed');raise ValueError('Fetch mission deadline exceeded')
 
     def feedback(self,state,*,stamp,now):
         self.check(now);state=vector(state,6,'mission feedback')

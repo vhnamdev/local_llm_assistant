@@ -65,9 +65,11 @@ class MotionTasks:
         self.turn_angle = turn_angle
         self.last_yaw = state[2]
         self.rotation_progress = 0.
-        self.deadline = now+self.config.task_timeout
         self.best_distance, self.best_time = math.inf, now
         self.last_now = now
+        self.entry_gap = min(0.,clearance(state,circles,self.config))
+        self.rest = [state[:3].copy(),0.]  # where it stands still and for how long, counted over received samples
+        self.pushed = []  # recent (measured pose, commanded travel) pairs, for the stall check
         self.status,self.phase = 'running','precision'
         self.policy_steps = self.settled = 0
         if turn_angle is None and np.linalg.norm(goal[:2]-state[:2]) > self.config.waypoint_radius:
@@ -140,6 +142,17 @@ class MotionTasks:
                 return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
         return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
 
+    def stalled(self, state, elapsed, distance=.15, angle=.4):
+        """Commanded to travel but the measured pose stays put: NIMO pushes against something the LiDAR cannot see.
+        Floor run 2026-12-25: 3 s at 0.16 m/s against a low object. state[3:] is the last command sent."""
+        speed,rate=float(np.linalg.norm(state[3:5])),abs(float(state[5]))
+        if speed<.08 and rate<.15:  # below this RF2O and the motors have a dead band
+            self.pushed=[];return False
+        self.pushed.append((state[:3].copy(),speed*elapsed if speed>=.08 else 0.,rate*elapsed if rate>=.15 else 0.))
+        while len(self.pushed)>2 and (sum(p[1] for p in self.pushed[1:])>=distance or sum(p[2] for p in self.pushed[1:])>=angle):self.pushed.pop(0)
+        moved=np.linalg.norm(state[:2]-self.pushed[0][0][:2]);turned=abs(math.remainder(state[2]-self.pushed[0][0][2],2*math.pi))
+        return bool((sum(p[1] for p in self.pushed)>=distance or sum(p[2] for p in self.pushed)>=angle) and moved<.2*distance and turned<.2*angle)
+
     def _command(self, state, circles, *, stamp, now=None, perception_valid=False):
         if self.navigation.estop:return np.zeros(3),self.snapshot()
         if self.goal is None:return np.zeros(3),self.snapshot()
@@ -147,18 +160,32 @@ class MotionTasks:
             now=time.monotonic() if now is None else float(now)
             stamp=float(stamp)
             if not math.isfinite(now) or now<self.last_now:raise ValueError('Task clock went backwards or is invalid')
-            self.last_now=now
+            elapsed,self.last_now=min(now-self.last_now,.3),now
             if perception_valid is not True or not math.isfinite(stamp):
                 return np.zeros(3),{**self.snapshot(),'reason':'stale_or_invalid_perception'}
             state=vector(state,6,'task feedback')
             circles=obstacles(circles)
-            if clearance(state,circles,self.config)<=0:
+            # started in contact (LiDAR points are inflated): leaving is allowed, getting closer is not
+            gap=clearance(state,circles,self.config);self.entry_gap=min(0.,max(gap,self.entry_gap))
+            if gap<=0 and gap<=self.entry_gap-(.015 if self.entry_gap<0 else 0.):
                 self.cancel();self.status='collision'
+                return np.zeros(3),self.snapshot()
+            if self.stalled(state,elapsed):
+                self.cancel();self.status='stuck'
                 return np.zeros(3),self.snapshot()
             self.rotation_progress+=math.atan2(math.sin(state[2]-self.last_yaw),math.cos(state[2]-self.last_yaw))
             self.last_yaw=state[2]
             position_error=self.goal[:2]-state[:2]
             yaw_error=(self.turn_angle-self.rotation_progress) if self.turn_angle is not None else math.atan2(math.sin(self.goal[2]-state[2]),math.cos(self.goal[2]-state[2]))
+            if np.linalg.norm(state[:2]-self.rest[0][:2])>.03 or abs(math.remainder(state[2]-self.rest[0][2],2*math.pi))>.1:self.rest=[state[:3].copy(),0.]
+            self.rest[1]+=elapsed
+            if self.rest[1]>=3.:  # not a time limit: it has not moved at all, so the caller must try another way
+                # The last centimetres need commands below the motors' dead band: standing this close is arrival
+                # (floor run 2026-12-25: 9 of 10 standstills were 0.2-5 cm and under 0.07 rad from the goal).
+                close=np.linalg.norm(position_error)<=.05 and abs(yaw_error)<=.08
+                self.cancel();self.status='complete' if close else 'no_progress'
+                if close:self.phase='complete'
+                return np.zeros(3),{**self.snapshot(),'stopped_short_m':float(np.linalg.norm(position_error))}
             reached=(np.linalg.norm(position_error)<=self.position_tolerance and abs(yaw_error)<=self.yaw_tolerance
                      and np.linalg.norm(state[3:5])<.015 and abs(state[5])<.03)
             self.settled=self.settled+1 if reached else 0
@@ -166,9 +193,7 @@ class MotionTasks:
                 goal=self.goal.copy()
                 self.cancel();self.status,self.phase='complete','complete'
                 return np.zeros(3),{**self.snapshot(),'completed_goal':goal.tolist()}
-            if now>self.deadline:
-                self.cancel();self.status='timeout'
-                return np.zeros(3),self.snapshot()
+            # No time limit on a motion, ever (owner decision 2026-12-25); only progress and safety checks may end it.
             # A goal that LiDAR later shows inside an obstacle cannot be reached: once no 2 cm of progress came in
             # 2 s, stop where we are (the MPC has already brought us as close as is safe) and report it. Only within
             # 0.6 m: farther away LiDAR circles grow with range and a narrow but open gap can look closed.

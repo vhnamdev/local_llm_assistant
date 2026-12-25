@@ -59,7 +59,14 @@ def approach(client, *, pick=None, color='blue', new_mission=False):
             target = observe(pick=pick, color=color)
         else:  # keep following the first-chosen target: its world point back in the current base frame
             dx, dy = world[0]-x, world[1]-y
-            target = observe(near=[dx*math.cos(yaw)+dy*math.sin(yaw), -dx*math.sin(yaw)+dy*math.cos(yaw)], color=color)
+            try:
+                target = observe(near=[dx*math.cos(yaw)+dy*math.sin(yaw), -dx*math.sin(yaw)+dy*math.cos(yaw)], color=color)
+            except ValueError as error:
+                # Beside the target the camera has no depth on it (floor run E_cone_1): odometry says it is reached.
+                gap = math.hypot(dx, dy) - BASE_RADIUS_M
+                if gap > APPROACH_GAP_M + .1:
+                    raise
+                return {'status':'reached_by_odometry','estimated_gap_m':gap,'passes':attempt,'camera':str(error)}
         f, l = target['base_forward_m'], target['base_lateral_m']
         world = [x + f*math.cos(yaw) - l*math.sin(yaw), y + f*math.sin(yaw) + l*math.cos(yaw)]
         gap, angle, distance = approach_route(target)
@@ -173,6 +180,13 @@ def grounded(plan, text):
     return all(heard_like(w, heard) for step in plan for v in leaves(step['args']) for w in str(v).split())
 
 
+def target_pick(plan, position, text):
+    """The spoken side, else the clearly nearest target. The model can drop "on the left": a side word that no turn
+    accounts for keeps the old rule, which refuses two targets instead of guessing."""
+    sides = len(re.findall(r'\b(?:left|right)\b', text.casefold()))
+    return position or ('nearest' if sides <= sum(s['skill'] == 'turn' for s in plan) else None)
+
+
 def learned_plan(path, text):
     """Seq2seq planner output in the executor's step shape; None when the model output is malformed."""
     from training.train_mission_seq2seq import CONFIDENT, MissionPlanner
@@ -210,6 +224,21 @@ def main():
             heard=ear.transcribe(args.wav)['text']
         finally:
             ear.close()
+    from deployment.area_skills_pi import area_command, run_skill
+    area = area_command(heard)
+    if area:
+        print(json.dumps({'heard':heard,'planner':'area_skills','plan':[{'skill':area[0],'argument':area[1]}]}),flush=True)
+        if not args.drive:
+            return
+        client = connect_service()
+        try:
+            result = run_skill(client,*area)
+        except (OSError, ValueError, RuntimeError) as error:
+            result = {'status':'mission_stopped','reason':str(error)}
+        finally:
+            client.close()
+        print(json.dumps(result),flush=True)
+        raise SystemExit(0 if result.get('status')=='complete' else 1)
     # Model first: grammar-first lost 14/500 held-out plans to partial parses (dropped size/relation, invented colour)
     # and won none; the v3 model acts on 0-1/50 non-commands (planner_baselines_v1). Grammar only without a model.
     if args.planner.exists():
@@ -233,7 +262,7 @@ def main():
             return
         try:
             step = next(s['args'] for s in plan if s['skill']=='approach_object')
-            target = observe(pick=step.get('position'), color=step['color'])
+            target = observe(pick=target_pick(plan,step.get('position'),heard), color=step['color'])
             gap, angle, distance = approach_route(target)
             print(json.dumps({'camera_preview':target,'estimated_gap_m':gap,
                               'target_bearing_deg':math.degrees(angle),'planned_travel_m':distance,
@@ -255,7 +284,7 @@ def main():
                 sign = 1 if args_['direction'] == 'forward' else -1
                 execute_recoverable(client,{'kind':'move','distance_m':sign*args_['distance_cm']/100},new_mission=first)
             elif step['skill'] == 'approach_object':
-                print(json.dumps(approach(client,pick=args_.get('position'),color=args_['color'],new_mission=first)),flush=True)
+                print(json.dumps(approach(client,pick=target_pick(plan,args_.get('position'),heard),color=args_['color'],new_mission=first)),flush=True)
             elif step['skill'] == 'stop':
                 client.request({'op':'stop'})
             print(json.dumps({'step_done':index+1,'skill':step['skill']}),flush=True)

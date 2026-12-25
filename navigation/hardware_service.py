@@ -85,12 +85,12 @@ class RosProcesses:
                     time.sleep(.1)
 
 
-def wait_for_feedback(bridge,*,timeout=8.,unknown_m=.4,mount_yaw=0.):
+def wait_for_feedback(bridge,*,timeout=8.,unknown_m=.4,mount_yaw=0.,odom_yaw=None):
     deadline=time.monotonic()+timeout;stamps=[];last_error='Need three distinct valid sensor samples'
     while time.monotonic()<deadline:
         try:
             raw=bridge.request({'op':'snapshot'});now=time.monotonic()
-            _,_,stamp=feedback(raw,now=now,unknown_m=unknown_m,mount_yaw=mount_yaw)
+            _,_,stamp=feedback(raw,now=now,unknown_m=unknown_m,mount_yaw=mount_yaw,odom_yaw=odom_yaw)
             if not stamps or stamp>stamps[-1]+.005:stamps.append(stamp)
             if len(stamps)>=3:return {'source_stamps':stamps,'last_age_s':now-stamp}
         except (OSError,ValueError) as error:
@@ -99,36 +99,42 @@ def wait_for_feedback(bridge,*,timeout=8.,unknown_m=.4,mount_yaw=0.):
     raise RuntimeError('Sensors not ready: '+last_error)
 
 
+def deployed_tasks(resources=None):
+    """The controller stack that runs on the robot; navigation/explore_sim.py drives the same one."""
+    from .tasks import load_motion_bundle
+    tasks,_=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=resources)
+    tasks.navigation.policy_config=tasks.config
+    tasks.config=replace(tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
+                                  robot_radius=.136,margin=.05,half_extents=(.105,.085))  # measured 17x21 cm body; owner-set 5 cm margin
+    tasks.navigation.config=tasks.config
+    # Obstacle-aware cost-to-go keeps MPC out of dead ends beyond its 2 s horizon; RL advice weighs ~8x more
+    # than the trained bundle's .12 (side-choice bench: dead-end scenes 38/60 -> 54-55/60 complete).
+    from .control import ShootingMPC
+    mpc={k:v for k,v in tasks.navigation.execution['control'].items() if k!='kind'}
+    tasks.navigation.control=ShootingMPC(**{**mpc,'cost_to_go':True,'reference_weight':1.})
+    # RL drives: three experts (PF, OA, Coordinator; navigation/train_rl_experts.py). The MPC is the safety layer:
+    # it checks each RL command over 2 s and replans around it only when it is unsafe (sim: ~8% of ticks).
+    experts=ROOT/'navigation/runs/rl_experts_v2/experts.npz'
+    if experts.exists():
+        from .control import DistilledMPC,ExpertsPolicy
+        tasks.navigation.control=DistilledMPC(tasks.navigation.control,ExpertsPolicy(experts),fallback_to_proposal=True)
+    # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
+    navigation=tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
+    for _ in range(5):
+        now=time.monotonic();navigation.command(np.zeros(6),np.zeros((0,5)),stamp=now,now=now,perception_valid=True,heading_target=0.)
+    navigation.cancel()
+    return tasks
+
+
 class Vehicle:
-    def __init__(self,bridge,enabled,log,unknown_m=.4,mount_yaw=0.):
+    def __init__(self,bridge,enabled,log,unknown_m=.4,mount_yaw=0.,odom_yaw=None):
         import torch
-        from .tasks import load_motion_bundle
         from deployment.resources import ResourceAgent
         self.resources=ResourceAgent()
         torch.set_num_threads(1)
-        self.tasks,self.bundle=load_motion_bundle(ROOT/'navigation/runs/control_campaign_v4/candidate_bundle.json',resources=self.resources)
-        self.tasks.navigation.policy_config=self.tasks.config
-        self.tasks.config=replace(self.tasks.config,max_speed=1.,max_yaw_rate=.5,waypoint_radius=.06,
-                                      robot_radius=.136,margin=.05,half_extents=(.105,.085))  # measured 17x21 cm body; owner-set 5 cm margin
-        self.tasks.navigation.config=self.tasks.config
-        # Obstacle-aware cost-to-go keeps MPC out of dead ends beyond its 2 s horizon; RL advice weighs ~8x more
-        # than the trained bundle's .12 (side-choice bench: dead-end scenes 38/60 -> 54-55/60 complete).
-        from .control import ShootingMPC
-        mpc={k:v for k,v in self.tasks.navigation.execution['control'].items() if k!='kind'}
-        self.tasks.navigation.control=ShootingMPC(**{**mpc,'cost_to_go':True,'reference_weight':1.})
-        # RL drives: three experts (PF, OA, Coordinator; navigation/train_rl_experts.py). The MPC is the safety layer:
-        # it checks each RL command over 2 s and replans around it only when it is unsafe (sim: ~8% of ticks).
-        experts=ROOT/'navigation/runs/rl_experts_v2/experts.npz'
-        if experts.exists():
-            from .control import DistilledMPC,ExpertsPolicy
-            self.tasks.navigation.control=DistilledMPC(self.tasks.navigation.control,ExpertsPolicy(experts),fallback_to_proposal=True)
-        # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
-        navigation=self.tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
-        for _ in range(5):
-            now=time.monotonic();navigation.command(np.zeros(6),np.zeros((0,5)),stamp=now,now=now,perception_valid=True,heading_target=0.)
-        navigation.cancel()
-        self.bridge=bridge;self.enabled=enabled;self.log=log;self.unknown_m=unknown_m;self.mount_yaw=mount_yaw;self.lock=threading.RLock();self.owner=None
-        self.last={};self.error=None;self.stopping=threading.Event()
+        self.tasks=deployed_tasks(self.resources)
+        self.bridge=bridge;self.enabled=enabled;self.log=log;self.unknown_m=unknown_m;self.mount_yaw=mount_yaw;self.odom_yaw=odom_yaw;self.lock=threading.RLock();self.owner=None
+        self.last={};self.scan=None;self.origin=np.zeros(2);self.error=None;self.stopping=threading.Event()
         self.sent=np.zeros(3)  # last body-velocity command given to the motor board
         self.processed=None  # stamp of the last sample the controller used
         self.sensor_interruption=None
@@ -151,6 +157,28 @@ class Vehicle:
         with self.lock:return {'task':self.tasks.snapshot(),'error':self.error,'feedback':self.last,'motor_backend':'mentorpi_ros2' if self.enabled else None,'resources':self.resources.snapshot(),
                                'sensor_interrupted':self.sensor_interruption is not None,'stop_reason':self.stop_reason}
 
+    def sample(self):
+        raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw,odom_yaw=self.odom_yaw)
+        state[:2]-=self.origin;circles[:,:2]-=self.origin
+        return raw,state,circles,stamp
+
+    def set_origin(self,xy):
+        """Waypoints must lie within +-5 m of the origin, but RF2O keeps counting across missions; move it while idle."""
+        xy=np.asarray(xy,float)
+        if xy.shape!=(2,) or not np.isfinite(xy).all():raise ValueError('Expected a finite XY origin')
+        with self.lock:
+            if self.owner is not None:raise ValueError('Cannot move the origin during a motion')
+            self.origin=xy;self.scan=None
+            return {'origin':xy.tolist()}
+
+    def latest_scan(self):
+        """Pose and body-frame scan from one sample: null = invalid return, "clear" = no return within range."""
+        with self.lock:
+            if self.scan is None:raise ValueError('No LiDAR sample yet')
+            s=self.scan;q=s['tf']['q'];tf_yaw=math.atan2(2*(q[3]*q[2]+q[0]*q[1]),1-2*(q[1]**2+q[2]**2));low,high=s['limits']
+            ranges=[v if v=='clear' or isinstance(v,(int,float)) and low<=v<=high else None for v in s['ranges']]
+            return {'state':s['state'],'origin':self.origin.tolist(),'age_s':time.monotonic()-s['stamp'],'angles':[round(float(a)+tf_yaw,4) for a in s['angles']],'ranges':ranges}
+
     def start(self,command,owner,*,resume_sensor=False):
         with self.lock:
             if self.owner is not None:raise ValueError('Another command owns the active task; stop it first')
@@ -158,7 +186,7 @@ class Vehicle:
             if resume_sensor and (not interrupted or interrupted[:2]!=(owner,command)
                                   or command.get('kind') not in ('navigate_to','turn')):
                 raise ValueError('Sensor interruption cannot be resumed by this request')
-            raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw)
+            raw,state,circles,stamp=self.sample()
             self.tasks.clear_emergency_stop()
             try:
                 if command.get('kind')=='move' and set(command)=={'kind','distance_m'}:self.tasks.move(command['distance_m'],state,circles)
@@ -201,9 +229,10 @@ class Vehicle:
             started=time.monotonic()
             with self.lock:
                 try:
-                    raw=self.bridge.request({'op':'snapshot'});state,circles,stamp=feedback(raw,unknown_m=self.unknown_m,mount_yaw=self.mount_yaw)
+                    raw,state,circles,stamp=self.sample()
                     self.last={'state':state.tolist(),'source_age_s':time.monotonic()-stamp,'obstacles':len(circles)}
                     scan=raw['scan'];angles=scan['angle_min']+np.arange(len(scan['ranges']))*scan['increment']+self.mount_yaw
+                    self.scan={'state':state.tolist(),'stamp':stamp,'angles':angles,'ranges':scan['ranges'],'limits':(scan['minimum'],scan['maximum']),'tf':raw['laser_to_base']}
                     front=[v for a,v in zip(angles,scan['ranges']) if abs(math.atan2(math.sin(a),math.cos(a)))<.35 and isinstance(v,(int,float)) and scan['minimum']<=v<=scan['maximum']]
                     self.last['front_min_m']=min(front) if front else None
                     if self.owner is None:self.error=None
@@ -239,6 +268,7 @@ def main():
     parser.add_argument('--report-dir',required=True,type=Path)
     parser.add_argument('--unknown-ray-m',type=float,default=.4,help='Assumed obstacle distance for no-return LiDAR rays (owner override)')
     parser.add_argument('--lidar-yaw-deg',type=float,default=0.,choices=(0.,180.),help='Measured LiDAR mount yaw missing from vendor TF')
+    parser.add_argument('--odom-yaw-deg',type=float,choices=(0.,180.),help='Yaw of the RF2O translation frame (default: the LiDAR yaw)')
     args=parser.parse_args()
     if not .4<=args.unknown_ray_m<=2.:parser.error('--unknown-ray-m must be within 0.4..2.0m')
     if args.report_dir.exists():parser.error('Preserve reports; choose a new directory')
@@ -249,8 +279,9 @@ def main():
     for sig in (signal.SIGTERM,signal.SIGHUP):signal.signal(sig,cancel_startup)
     try:
         processes.start();bridge=JsonClient(BRIDGE)
-        trace=(args.report_dir/'trace.jsonl').open('x');vehicle=Vehicle(bridge,args.enable_motors,trace,args.unknown_ray_m,math.radians(args.lidar_yaw_deg))
-        sensor_preflight=wait_for_feedback(bridge,unknown_m=args.unknown_ray_m,mount_yaw=math.radians(args.lidar_yaw_deg))
+        odom_yaw=None if args.odom_yaw_deg is None else math.radians(args.odom_yaw_deg)
+        trace=(args.report_dir/'trace.jsonl').open('x');vehicle=Vehicle(bridge,args.enable_motors,trace,args.unknown_ray_m,math.radians(args.lidar_yaw_deg),odom_yaw)
+        sensor_preflight=wait_for_feedback(bridge,unknown_m=args.unknown_ray_m,mount_yaw=math.radians(args.lidar_yaw_deg),odom_yaw=odom_yaw)
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 owner=id(self)
@@ -263,6 +294,8 @@ def main():
                             request=json.loads(raw);op=request.get('op')
                             if op=='status':reply=vehicle.status()
                             elif op in ('resources','resource_job'):reply=vehicle.resources.request(request,owner)
+                            elif op=='scan':reply=vehicle.latest_scan()
+                            elif op=='set_origin' and set(request)=={'op','xy'}:reply=vehicle.set_origin(request['xy'])
                             elif op=='stop':vehicle.stop();reply=vehicle.status()
                             elif op=='start' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner)
                             elif op=='resume_sensor' and set(request)=={'op','command'}:reply=vehicle.start(request['command'],owner,resume_sensor=True)
@@ -279,7 +312,7 @@ def main():
         server=Server(SERVICE,Handler);Path(SERVICE).chmod(0o600)
         def shutdown(*unused):threading.Thread(target=server.shutdown,daemon=True).start()
         for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):signal.signal(sig,shutdown)
-        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'sensor_preflight':sensor_preflight,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry','mpc':vehicle.tasks.navigation.control.contract()}
+        manifest={'motor_backend':'mentorpi_ros2' if args.enable_motors else None,'runtime_config':vehicle.tasks.config.__dict__,'policy_config':vehicle.tasks.navigation.policy_config.__dict__,'explicit_hardware_transfer':True,'sensor_timeout_unchanged':.25,'sensor_preflight':sensor_preflight,'unknown_ray_m':args.unknown_ray_m,'lidar_yaw_deg':args.lidar_yaw_deg,'odom_yaw_deg':args.odom_yaw_deg,'feedback':'RF2O odometry and LiDAR; not command-integrated odometry','mpc':vehicle.tasks.navigation.control.contract()}
         (args.report_dir/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         print(json.dumps({'ready':SERVICE,**manifest}),flush=True);server.serve_forever(poll_interval=.1)
     finally:

@@ -41,12 +41,19 @@ def locate(rgb, depth_mm, intrinsics, rotation, translation, pick=None, near=Non
                 measured.append(measure(i, labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation))
             except ValueError:
                 pass
+        away = lambda m: np.hypot(m['base_forward_m']-near[0], m['base_lateral_m']-near[1])
+        measured = [m for m in measured if away(m) <= .4]  # farther off it is another thing of the same colour
         if not measured:
             raise ValueError(f'Chosen {color} target is no longer measurable')
-        return min(measured, key=lambda m: np.hypot(m['base_forward_m']-near[0], m['base_lateral_m']-near[1]))
+        return min(measured, key=away)
     if pick in ('left', 'right'):
         centre = lambda i: stats[i, cv2.CC_STAT_LEFT] + stats[i, cv2.CC_STAT_WIDTH] / 2
         regions = [(min if pick == 'left' else max)(regions, key=centre)]  # image left is robot left
+    if pick == 'nearest' and len(regions) > 1:  # only a clear winner: a similar distance still has to be asked about
+        far = lambda i: float(np.median(depth_mm[(labels == i) & (depth_mm >= 250) & (depth_mm <= 3000)]))
+        regions.sort(key=far)
+        if far(regions[1]) >= 1.5 * far(regions[0]):
+            regions = regions[:1]
     if len(regions) != 1:
         raise ValueError(f'Expected one {color} region; found {len(regions)} (say left or right)')
     return measure(regions[0], labels, stats, rgb, depth_mm, fx, fy, cx, cy, rotation, translation)

@@ -139,7 +139,7 @@ class Recorder:
         return self.student.refine(reference, state, route, circles, cfg)
 
 
-def episode(task, kind, seed, control, max_steps=400):
+def episode(task, kind, seed, control, max_steps=301):  # benchmark horizon: the 30 s the published tables used; the robot itself has none
     rng = np.random.default_rng(seed)
     for _ in range(50):
         circles, box, goal = scene(kind, rng)

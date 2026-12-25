@@ -70,17 +70,18 @@ def yaw(quaternion):
     return math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
 
 
-def feedback(reply,now=None,unknown_m=.4,mount_yaw=0.):
+def feedback(reply,now=None,unknown_m=.4,mount_yaw=0.,odom_yaw=None):
     now=time.monotonic() if now is None else now
     stamp=float(reply['stamp'])
     odom=reply['odom'];scan=reply['scan'];tf=reply['laser_to_base']
     if odom['frame']!='odom' or odom['child']!='base_footprint':raise ValueError('Unexpected odometry frames')
     state=np.array([*odom['xy'],yaw(odom['q']),*odom['velocity']],dtype=float)
     if state.shape!=(6,) or not np.isfinite(state).all():raise ValueError('Invalid measured pose/velocity')
-    if mount_yaw:
-        # Measured LiDAR mount yaw missing from the vendor TF: RF2O tracks the laser frame, so the
-        # base displacement is the laser displacement rotated back; heading change is unchanged.
-        back=np.array([[math.cos(mount_yaw),math.sin(mount_yaw)],[-math.sin(mount_yaw),math.cos(mount_yaw)]])
+    odom_yaw=mount_yaw if odom_yaw is None else odom_yaw
+    if odom_yaw:
+        # RF2O reports base translation in a frame turned by odom_yaw. On the robot that is 180 deg while the scan
+        # itself needs 0: floor scans of 2026-12-25 show each odometry step equal and opposite to the scan motion.
+        back=np.array([[math.cos(odom_yaw),math.sin(odom_yaw)],[-math.sin(odom_yaw),math.cos(odom_yaw)]])
         state[:2]=back@state[:2];state[3:5]=back@state[3:5]
     ranges=scan['ranges'];step=float(scan['increment']);start=float(scan['angle_min'])
     if len(ranges)<180 or not .005<abs(step)<.05 or abs(step)*(len(ranges)-1)<6.:

@@ -20,7 +20,7 @@ start_service() {
         fi
         work=$(mktemp -d "$base/motion-service-XXXXXX")
         setsid "$HOME/nimo/.venv/bin/python" -u -m navigation.hardware_service --enable-motors \
-            --report-dir "$work/controller" --lidar-yaw-deg 180 --unknown-ray-m 1.5 > "$work/motion.log" 2>&1 < /dev/null &
+            --report-dir "$work/controller" --lidar-yaw-deg 0 --odom-yaw-deg 180 --unknown-ray-m 1.5 > "$work/motion.log" 2>&1 < /dev/null &
         echo $! > "$HOME/nimo/motion-service.pid"
         echo "$work" > "$HOME/nimo/motion-service.dir"
     fi
@@ -32,6 +32,12 @@ if [ "$wav" = --listen ]; then
     start_service
     export NIMO_MOTION_LOG="$(cat "$HOME/nimo/motion-service.dir")/motion.log"
     exec "$HOME/nimo/.venv/bin/python" -W ignore -m deployment.wake_listen_pi "$@"
+fi
+if [ "$wav" = --area ]; then
+    # Map-based skills: explore, surroundings, open_space, patrol, home, remember NAME, go_place NAME, search COLOR, check.
+    start_service
+    export NIMO_MOTION_LOG="$(cat "$HOME/nimo/motion-service.dir")/motion.log"
+    exec "$HOME/nimo/.venv/bin/python" -W ignore -m deployment.area_skills_pi "$@"
 fi
 if [ "$wav" = --start-service ]; then
     start_service
@@ -57,7 +63,7 @@ if [ "$#" -eq 0 ]; then
     exec "$HOME/nimo/.venv/bin/python" -W ignore -m deployment.voice_drive_pi --wav "$wav"
 fi
 if [ "$#" -ne 1 ] || [ "$1" != --drive ]; then
-    echo "Usage: voice-mission WAV [--drive] | voice-mission --listen [--dry-run] [--mic DEV] [--speaker DEV] | voice-mission --start-service | voice-mission --stop-service" >&2
+    echo "Usage: voice-mission WAV [--drive] | voice-mission --listen [--dry-run] [--mic DEV] [--speaker DEV] | voice-mission --area SKILL [ARG] | voice-mission --start-service | voice-mission --stop-service" >&2
     exit 2
 fi
 

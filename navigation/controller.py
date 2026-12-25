@@ -26,7 +26,6 @@ class NavigationController:
         if self.control is not None and hasattr(self.control,'reset'):
             self.control.reset()
         self.route = Route(waypoints, start)
-        self.deadline = time.monotonic() + self.config.task_timeout
 
     def cancel(self):
         self.route = None
