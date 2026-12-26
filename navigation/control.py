@@ -223,12 +223,17 @@ class DistilledMPC:
     best: float = float('inf')
     since: int = 0
     escape: int = 0
+    follow: bool = False  # when stalled, follow one planned path past the obstacle instead of the full MPC
+    follow_speed: float = .2
+    following: bool = False
+    path: object = None
 
     def contract(self):
         return {'kind': 'distilled_mpc_v1', 'mpc': self.mpc.contract()}
 
     def reset(self):
         self.best, self.since, self.escape = float('inf'), 0, 0
+        self.following, self.path = False, None
 
     def refine(self, reference, state, route, circles, cfg):
         state = vector(state, 6, 'MPC state')
@@ -237,12 +242,18 @@ class DistilledMPC:
         proposal = bounded_velocity(reference, cfg) if self.policy is None else \
             np.r_[self.policy(student_observation(state, route, circles, cfg)) * cfg.max_speed, bounded_velocity(reference, cfg)[2]]
         self.checked += 1
+        if self.following and not route.complete:
+            result = self._follow(proposal[2], state, route, circles, cfg)
+            if result is not None:
+                self.fallbacks += 1
+                return result
         if not route.complete:
             left = float(np.linalg.norm(route.points[min(route.index, len(route.points) - 1)] - state[:2]))
             self.since = 0 if left < self.best - .05 else self.since + 1
             self.best = min(self.best, left) if self.since else left
             if self.since >= self.stall_ticks:
                 self.escape, self.since, self.best = self.escape_ticks, 0, float('inf')
+                self.following = self.follow
         if self.escape > 0:
             self.escape -= 1
             self.fallbacks += 1
@@ -254,6 +265,99 @@ class DistilledMPC:
         self.fallbacks += 1
         out, info = self.mpc.refine(proposal if self.fallback_to_proposal else reference, state, route, circles, cfg)
         return out, {**info, 'student': False}
+
+    def _follow(self, yaw_rate, state, route, circles, cfg):
+        """Next command along one planned path; None hands control back (the way is clear, or there is no path).
+        The path is kept until something blocks it: replanning every tick made NIMO swing between two equal sides."""
+        goal, here, turn = route.points[min(route.index, len(route.points) - 1)], state[:2], rotation(state[2])
+        # LiDAR circles grow with range, so an open slot looks closed from afar: plan with their size close by.
+        # The braking check below keeps the full circles.
+        slim = circles.copy(); slim[:, 2] = np.minimum(slim[:, 2], .035)
+        def gaps(points, circles=circles):
+            return body_gaps(circles[None, :, :2] - points[:, None], state[2], circles[None, :, 2], cfg).min(axis=1) \
+                if len(circles) else np.full(len(points), np.inf)
+        away = float(np.linalg.norm(goal - here))
+        if gaps(here + np.linspace(0, 1, max(2, int(away / .05)))[:, None] * (goal - here)).min() > cfg.margin + .02:
+            self.reset()
+            return None
+        path, self.path = self.path, None
+        if path is not None:
+            nearest = int(np.linalg.norm(path - here, axis=1).argmin())
+            if np.linalg.norm(path[nearest] - here) < .15 and np.linalg.norm(path[-1] - goal) < .05 \
+                    and (len(path) - nearest < 2 or gaps(path[nearest:], slim).min() > cfg.margin):
+                self.path = path[nearest:]
+        if self.path is None:
+            self.path = path_past(goal, state, slim, cfg)
+        if self.path is None:
+            self.escape = max(self.escape, 1)  # no path now (someone may stand in it): full MPC, look again next tick
+            return None
+        travelled = np.r_[0., np.cumsum(np.linalg.norm(np.diff(self.path, axis=0), axis=1))]
+        aim = self.path[min(int(np.searchsorted(travelled, .12)), len(self.path) - 1)] - here
+        aim = turn.T @ aim / max(float(np.linalg.norm(aim)), 1e-9)
+        allowed = min(cfg.margin, float(gaps(here[None])[0]) - .005)
+        for scale in (1., .5, .25):
+            command = motor_limits(np.r_[aim * self.follow_speed * scale, yaw_rate], state[3:], cfg)
+            # Safe if NIMO can still brake outside the margin after one tick at this command.
+            velocity, point, points = command[:2].copy(), here.copy(), []
+            while True:
+                point = point + turn @ velocity * cfg.dt; points.append(point)
+                speed = float(np.linalg.norm(velocity))
+                if speed < 1e-6:
+                    break
+                velocity = velocity * max(0., 1 - cfg.acceleration * cfg.dt / speed)
+            if gaps(np.array(points)).min() >= allowed:
+                return command, {'status': 'ok', 'student': False, 'escape': True, 'path_points': len(self.path)}
+        return motor_limits(np.zeros(3), state[3:], cfg), {'status': 'path_braking', 'student': False, 'escape': True}
+
+
+def path_past(goal, state, circles, cfg, resolution=.03, comfort=2.):
+    """Shortest comfortable path (points, robot to goal) for the body at its present heading, or None.
+
+    The rectangle needs a 27 cm slot plus the LiDAR circles where the bounding circle in path_length needs 37 cm.
+    `comfort` prices cells within 8 cm of the margin, so the path keeps to the middle of a passage."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    start = state[:2]
+    lo, hi = np.minimum(goal, start) - 1., np.maximum(goal, start) + 1.
+    while np.prod(np.ceil((hi - lo) / resolution) + 1) > 9000:
+        resolution *= 1.1
+    nx, ny = (np.ceil((hi - lo) / resolution) + 1).astype(int)
+    gx, gy = np.meshgrid(np.arange(nx), np.arange(ny), indexing='ij')
+    cells = lo + np.column_stack((gx.ravel(), gy.ravel())) * resolution
+    gap = np.full(len(cells), 9.)
+    near = circles[((circles[:, :2] > lo - .3) & (circles[:, :2] < hi + .3)).all(axis=1)]
+    if len(near):
+        # only cells near a circle: all pairs took ~0.3 s on the Pi
+        reach = cfg.robot_radius + cfg.margin + .09 + float(near[:, 2].max())
+        close = cKDTree(cells).query_ball_point(near[:, :2], reach)
+        which, cell = np.repeat(np.arange(len(near)), [len(c) for c in close]), np.concatenate(close).astype(int)
+        np.minimum.at(gap, cell, body_gaps(near[which, :2] - cells[cell], state[2], near[which, 2], cfg))
+    free = gap > cfg.margin + .005
+    price = 1 + comfort * np.clip((cfg.margin + .08 - gap) / .08, 0., 1.)
+    ends = []
+    for point, reach in ((start, .2), (goal, .1)):
+        away = np.where(free, np.linalg.norm(cells - point, axis=1), np.inf)
+        ends.append(int(away.argmin()))
+        if away[ends[-1]] > reach:
+            return None
+    rows, cols, weights = [], [], []
+    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
+        a = (gx[max(0, -dx):nx - max(0, dx), max(0, -dy):ny - max(0, dy)] * ny
+             + gy[max(0, -dx):nx - max(0, dx), max(0, -dy):ny - max(0, dy)]).ravel()
+        b = a + dx * ny + dy
+        keep = free[a] & free[b]
+        rows.append(a[keep]); cols.append(b[keep])
+        weights.append(resolution * math.hypot(dx, dy) * (price[a[keep]] + price[b[keep]]) / 2)
+    rows, cols, weights = map(np.concatenate, (rows, cols, weights))
+    field, previous = dijkstra(coo_matrix((weights, (rows, cols)), shape=(len(cells),) * 2).tocsr(),
+                               directed=False, indices=ends[1], return_predecessors=True)
+    if not np.isfinite(field[ends[0]]):
+        return None
+    cell, path = ends[0], [ends[0]]
+    while cell != ends[1]:
+        cell = previous[cell]; path.append(cell)
+    return np.vstack((cells[path], goal))
 
 
 def path_length(goal, start, points, circles, cfg, resolution=.1):

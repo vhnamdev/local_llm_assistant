@@ -117,13 +117,53 @@ def deployed_tasks(resources=None):
     experts=ROOT/'navigation/runs/rl_experts_v2/experts.npz'
     if experts.exists():
         from .control import DistilledMPC,ExpertsPolicy
-        tasks.navigation.control=DistilledMPC(tasks.navigation.control,ExpertsPolicy(experts),fallback_to_proposal=True)
+        tasks.navigation.control=DistilledMPC(tasks.navigation.control,ExpertsPolicy(experts),fallback_to_proposal=True,follow=True)
     # Warm up policies/MPC off-line: the first cold inference otherwise misses the 250ms deadline.
     navigation=tasks.navigation;navigation.set_route([[1.,0.]],[0.,0.])
     for _ in range(5):
         now=time.monotonic();navigation.command(np.zeros(6),np.zeros((0,5)),stamp=now,now=now,perception_valid=True,heading_target=0.)
     navigation.cancel()
     return tasks
+
+
+MOTOR_LAG=.12  # s from a command to the matching RF2O motion, median of the 18 obstacle runs of 2026-12-25
+
+
+def ahead(state,stamp,now,sent):
+    """The pose once every command already sent has acted: the sample is ~0.2 s old and the motors answer ~0.12 s late.
+    `sent` holds (time, body velocity), oldest first; each command acts until the next one."""
+    state=state.copy()
+    for (began,command),ended in zip(sent,[t for t,_ in sent[1:]]+[now]):
+        span=max(0.,ended-max(began,stamp-MOTOR_LAG))
+        c,s=math.cos(state[2]),math.sin(state[2])
+        state[:3]+=span*np.array([c*command[0]-s*command[1],s*command[0]+c*command[1],command[2]])
+    return state
+
+
+class PasserBy:
+    """True while something moves close by, not behind: LiDAR points now stand where scans 0.5-0.9 s ago looked straight through.
+    Points that only come into view from behind an object were never seen as free space, so they do not count."""
+    bins=225
+
+    def __init__(self):self.scans=[];self.seen=-math.inf
+
+    def polar(self,pose,circles):
+        offset=circles[:,:2]-pose[:2]
+        return np.floor((np.arctan2(offset[:,1],offset[:,0])+math.pi)/(2*math.pi)*self.bins).astype(int)%self.bins,np.linalg.norm(offset,axis=1)
+
+    def update(self,pose,circles,goal,now):
+        old=[s for s in self.scans if .45<=now-s[0]<=.95]
+        if goal is not None and len(old)>=2 and len(circles):
+            distance=np.linalg.norm(circles[:,:2]-pose[:2],axis=1);way=goal-pose[:2]
+            near=circles[(distance<.6)|(distance<1.3)&((circles[:,:2]-pose[:2])@way>0)]
+            through=np.ones(len(near),bool)
+            for _,(x,y),ranges in old:
+                bearing,far=self.polar(np.array([x,y]),near)
+                through&=np.min([ranges[(bearing+k)%self.bins] for k in (-2,-1,0,1,2)],axis=0)>far+.2
+            if through.sum()>=2:self.seen=now
+        bearing,far=self.polar(pose,circles);ranges=np.full(self.bins,np.inf);np.minimum.at(ranges,bearing,far)
+        self.scans=[s for s in self.scans if now-s[0]<1.]+[(now,tuple(pose[:2]),ranges)]
+        return now-self.seen<.5
 
 
 class Vehicle:
@@ -136,6 +176,8 @@ class Vehicle:
         self.bridge=bridge;self.enabled=enabled;self.log=log;self.unknown_m=unknown_m;self.mount_yaw=mount_yaw;self.odom_yaw=odom_yaw;self.lock=threading.RLock();self.owner=None
         self.last={};self.scan=None;self.origin=np.zeros(2);self.error=None;self.stopping=threading.Event()
         self.sent=np.zeros(3)  # last body-velocity command given to the motor board
+        self.history=[]  # (time, command) of the last second
+        self.passer_by=PasserBy()
         self.processed=None  # stamp of the last sample the controller used
         self.sensor_interruption=None
         self.active_command=None
@@ -148,7 +190,7 @@ class Vehicle:
             self.sensor_interruption=(self.owner,self.active_command,self.tasks.goal.copy()) if (
                 reason in RETRYABLE_FEEDBACK and self.owner is not None and self.tasks.goal is not None) else None
             self.active_command=None
-            self.tasks.emergency_stop();self.owner=None;self.sent=np.zeros(3)
+            self.tasks.emergency_stop();self.owner=None;self.sent=np.zeros(3);self.history=[]
             try:self.bridge.request({'op':'stop'})
             except (OSError,ValueError):pass
             self.resources.set_phase('cancelled')
@@ -238,19 +280,23 @@ class Vehicle:
                     if self.owner is None:self.error=None
                     # Poll fast but compute once per new sample: cuts hold delay without relabelling old data.
                     # bridge stamps are monotonic()-age, so the same sample jitters by microseconds; sensors run at ~10Hz
-                    if self.owner is not None and (self.processed is None or stamp>self.processed+.005):
+                    fresh=self.processed is None or stamp>self.processed+.005
+                    if fresh:
                         self.processed=stamp
+                        hold=self.passer_by.update(state,circles,None if self.tasks.goal is None else self.tasks.goal[:2],stamp)
+                    if self.owner is not None and fresh:
                         # Pose from RF2O; velocity = last command, as in training (board servoes wheel speed).
                         # RF2O velocity is deadband/noise-dominated at these speeds and stalled the rate limits.
-                        control=state.copy();control[3:]=self.sent;computed=time.monotonic()
-                        command,info=self.tasks.command(control,circles,stamp=stamp,perception_valid=True)
+                        computed=time.monotonic();self.history=[h for h in self.history if h[0]>computed-1.]
+                        control=ahead(state,stamp,computed,self.history);control[3:]=self.sent
+                        command,info=self.tasks.command(control,circles,stamp=stamp,perception_valid=True,hold=hold)
                         computed=time.monotonic()-computed
                         if info['status']!='running':
-                            self.owner=None;self.active_command=None;self.sent=np.zeros(3);self.bridge.request({'op':'stop'});self.resources.set_phase('idle')
+                            self.owner=None;self.active_command=None;self.sent=np.zeros(3);self.history=[];self.bridge.request({'op':'stop'});self.resources.set_phase('idle')
                         else:
                             if self.enabled:self.bridge.request({'op':'velocity','command':command.tolist(),'stamp':stamp})
-                            self.sent=np.asarray(command,dtype=float)
-                        self.log.write(json.dumps({'time':time.monotonic(),'state':state.tolist(),'control_velocity':control[3:].tolist(),'command':command.tolist(),'task':info,'source_stamp':stamp,'compute_s':computed},allow_nan=False)+'\n');self.log.flush()
+                            self.sent=np.asarray(command,dtype=float);self.history.append((time.monotonic(),self.sent))
+                        self.log.write(json.dumps({'time':time.monotonic(),'state':state.tolist(),'control_pose':control[:3].tolist(),'control_velocity':control[3:].tolist(),'command':command.tolist(),'task':info,'source_stamp':stamp,'compute_s':computed},allow_nan=False)+'\n');self.log.flush()
                 except Exception as error:
                     self.error=str(error)
                     if self.owner is not None:

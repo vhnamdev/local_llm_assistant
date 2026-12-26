@@ -104,6 +104,7 @@ def feedback(reply,now=None,unknown_m=.4,mount_yaw=0.,odom_yaw=None):
         angle=start+float(indices.mean())*step+laser_yaw
         point=translation+distance*np.array([math.cos(angle),math.sin(angle)])
         world=state[:2]+rotation@point
-        radius=.03+distance*math.sin(abs(step)*(len(indices)+1))
+        # half a sector plus half a ray: neighbouring circles still overlap (twice this closed a 53 cm passage)
+        radius=.03+distance*math.sin(abs(step)*(len(indices)+1)/2)
         circles.append([*world,radius,0.,0.])
     return state,np.asarray(circles,dtype=float).reshape(-1,5),stamp

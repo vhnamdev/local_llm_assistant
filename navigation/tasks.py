@@ -136,15 +136,17 @@ class MotionTasks:
                 return motor_limits(np.zeros(3),state[3:],cfg),'precision_blocked'
         return command,'precision'
 
-    def command(self, state, circles, *, stamp, now=None, perception_valid=False):
+    def command(self, state, circles, *, stamp, now=None, perception_valid=False, hold=False):
+        """hold: something moves close by; stop at once (3 cm of drift on the floor) and wait, however long it takes."""
         if self.resources is not None and self.goal is not None and not self.navigation.estop:
             with self.resources.job('navigation'):
-                return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
-        return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid)
+                return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid,hold=hold)
+        return self._command(state,circles,stamp=stamp,now=now,perception_valid=perception_valid,hold=hold)
 
-    def stalled(self, state, elapsed, distance=.15, angle=.4):
+    def stalled(self, state, elapsed, distance=.25, angle=.4):
         """Commanded to travel but the measured pose stays put: NIMO pushes against something the LiDAR cannot see.
-        Floor run 2026-12-25: 3 s at 0.16 m/s against a low object. state[3:] is the last command sent."""
+        Floor run 2026-12-25: 3 s at 0.16 m/s against a low object. state[3:] is the last command sent.
+        0.15 m is only 0.3 s at 0.5 m/s, the lag of the pose itself: it stopped two runs that were moving."""
         speed,rate=float(np.linalg.norm(state[3:5])),abs(float(state[5]))
         if speed<.08 and rate<.15:  # below this RF2O and the motors have a dead band
             self.pushed=[];return False
@@ -153,7 +155,7 @@ class MotionTasks:
         moved=np.linalg.norm(state[:2]-self.pushed[0][0][:2]);turned=abs(math.remainder(state[2]-self.pushed[0][0][2],2*math.pi))
         return bool((sum(p[1] for p in self.pushed)>=distance or sum(p[2] for p in self.pushed)>=angle) and moved<.2*distance and turned<.2*angle)
 
-    def _command(self, state, circles, *, stamp, now=None, perception_valid=False):
+    def _command(self, state, circles, *, stamp, now=None, perception_valid=False, hold=False):
         if self.navigation.estop:return np.zeros(3),self.snapshot()
         if self.goal is None:return np.zeros(3),self.snapshot()
         try:
@@ -175,6 +177,9 @@ class MotionTasks:
                 return np.zeros(3),self.snapshot()
             self.rotation_progress+=math.atan2(math.sin(state[2]-self.last_yaw),math.cos(state[2]-self.last_yaw))
             self.last_yaw=state[2]
+            if hold and self.turn_angle is None:
+                self.rest,self.best_time,self.settled=[state[:3].copy(),0.],now,0
+                return np.zeros(3),{**self.snapshot(),'reason':'waiting_for_passer_by'}
             position_error=self.goal[:2]-state[:2]
             yaw_error=(self.turn_angle-self.rotation_progress) if self.turn_angle is not None else math.atan2(math.sin(self.goal[2]-state[2]),math.cos(self.goal[2]-state[2]))
             if np.linalg.norm(state[:2]-self.rest[0][:2])>.03 or abs(math.remainder(state[2]-self.rest[0][2],2*math.pi))>.1:self.rest=[state[:3].copy(),0.]

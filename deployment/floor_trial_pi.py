@@ -2,7 +2,7 @@
 
 python -m deployment.floor_trial_pi ID --say "Move forward fifty centimeters." [--wav FILE] [--dry-run]
 python -m deployment.floor_trial_pi ID --label '{"contact": false, "measured": "49 cm"}'
-Writes ~/nimo/floor_trials/ID/ (command.wav, out.txt, scans.jsonl.gz, trace.jsonl, result.json). An ID is never overwritten."""
+Writes ~/nimo/floor_trials/ID/ (command.wav, out.txt, scans.jsonl.gz, trace.jsonl, machine.jsonl, result.json). An ID is never overwritten."""
 import argparse
 import gzip
 import json
@@ -81,6 +81,33 @@ def measure(scans, trace, out):
             'mpc_share': round(float(np.mean([not c.get('student', True) for c in control])), 3) if control else None}
 
 
+def machine():
+    """Whole-board CPU counters, memory in use, temperature and the memory (PSS) of NIMO's own Python processes."""
+    ticks = list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
+    memory = {k: int(v.split()[0]) / 1024 for k, v in (line.split(':') for line in Path('/proc/meminfo').read_text().splitlines())}
+    pss = 0.
+    for process in Path('/proc').glob('[0-9]*'):
+        try:
+            words = (process / 'cmdline').read_bytes().split(b'\0')
+            if int(process.name) != os.getpid() and b'python' in words[0] and any(w.startswith((b'navigation.', b'deployment.', b'eye.', b'ear.')) for w in words):
+                pss += int(re.search(r'^Pss:\s+(\d+)', (process / 'smaps_rollup').read_text(), re.M)[1]) / 1024
+        except (OSError, TypeError):
+            pass  # the process ended or belongs to root
+    try:
+        temperature = int(Path('/sys/class/thermal/thermal_zone0/temp').read_text()) / 1000
+    except OSError:
+        temperature = None
+    return {'t': time.monotonic(), 'busy': sum(ticks) - ticks[3] - ticks[4], 'total': sum(ticks),
+            'ram_used_mib': round(memory['MemTotal'] - memory['MemAvailable']), 'nimo_pss_mib': round(pss), 'temp_c': temperature}
+
+
+def usage(samples):
+    cpu = [100 * (b['busy'] - a['busy']) / max(b['total'] - a['total'], 1) for a, b in zip(samples, samples[1:])]
+    return {'cpu_mean_percent': round(100 * (samples[-1]['busy'] - samples[0]['busy']) / max(samples[-1]['total'] - samples[0]['total'], 1), 1),
+            'cpu_max_percent': round(max(cpu), 1), 'temp_max_c': max((s['temp_c'] for s in samples if s['temp_c'] is not None), default=None),
+            **{f'{k}_max': max(s[k] for s in samples) for k in ('ram_used_mib', 'nimo_pss_mib')}}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('id')
@@ -120,17 +147,21 @@ def main():
         time.sleep(.1)
     else:
         raise SystemExit('No LiDAR sample from the motion service')
-    began = time.monotonic()
+    began, machines = time.monotonic(), [machine()]
     with (folder / 'out.txt').open('w') as out:
         mission = subprocess.Popen(command + ([] if a.dry_run else ['--drive']), stdout=out, stderr=subprocess.STDOUT)
         try:
             while mission.poll() is None:
                 time.sleep(.25)
                 sample()
+                if time.monotonic() - machines[-1]['t'] >= 1.:
+                    machines.append(machine())
         except BaseException:
             mission.terminate()  # the service stops the wheels when this client goes away
             raise
     total = time.monotonic() - began
+    machines.append(machine())
+    (folder / 'machine.jsonl').write_text(''.join(json.dumps(m) + '\n' for m in machines))
     time.sleep(.5)
     sample()
     with trace.open('rb') as source:
@@ -142,7 +173,7 @@ def main():
     text = (folder / 'out.txt').read_text()
     moves = [r for r in map(json.loads, rows.splitlines()) if 'state' in r]
     result = {'trial': a.id, 'unix': round(time.time()), 'meant': a.say, 'input': 'microphone' if a.wav else 'text', 'dry_run': a.dry_run,
-              'exit': mission.returncode, 'total_s': round(total, 1), 'load': os.getloadavg()[0], **measure(scans, moves, text)}
+              'exit': mission.returncode, 'total_s': round(total, 1), 'load': os.getloadavg()[0], **usage(machines), **measure(scans, moves, text)}
     (folder / 'result.json').write_text(json.dumps(result, indent=1))
     print(json.dumps(result))
 

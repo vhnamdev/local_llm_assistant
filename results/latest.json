@@ -1,6 +1,6 @@
 {
   "schema": "nimo.latest-results.v1",
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-26",
   "measurements_date": "2026-12-12",
   "runtime": {
     "hardware": "Raspberry Pi5 Model B Rev1.1,16GB",
@@ -2589,6 +2589,70 @@
         ],
         "touched_low_objects": true
       }
+    },
+    "real_robot_2026_12_26": {
+      "scope": "current navigation version, 2 m per run, five scenes x 3 counted runs, same code in all; scenes differ from 2026-12-25",
+      "counted_runs": {
+        "n": 15,
+        "reached": 15
+      },
+      "by_scene": {
+        "box_forward": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            8.3,
+            9.2,
+            11.8
+          ]
+        },
+        "box_backward": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            10.9,
+            8.1,
+            8.1
+          ]
+        },
+        "three_boxes_57cm_forward": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            18.0,
+            18.5,
+            18.9
+          ]
+        },
+        "narrow_face_forward": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            12.8,
+            15.2,
+            10.2
+          ]
+        },
+        "person_crossing": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            12.9,
+            13.1,
+            12.4
+          ]
+        }
+      },
+      "pilot_runs_not_counted": {
+        "n": 8,
+        "reached": 7
+      },
+      "mean_cpu_percent_range": [
+        36.0,
+        45.2
+      ],
+      "max_temperature_c": 51.8,
+      "error_reference": "robot odometry and LiDAR, no tape measurement"
     }
   }
 }

@@ -4,9 +4,9 @@ NIMO turns an English sentence into a checked sequence of robot skills and drive
 mecanum robot around obstacles. Speech recognition, mission planning and navigation
 all run on the robot's Raspberry Pi 5, without a cloud service.
 
-**Status (25 December 2026):** tested on the real robot in one room, with one speaker.
-Moving, turning, going around an obstacle, approaching a coloured target and exploring
-work within the limits listed below. There is no working arm: picking up objects exists
+**Status (26 December 2026):** tested on the real robot in one room, with one speaker.
+Moving, turning, going around an obstacle, waiting for a person who crosses, approaching a
+coloured target and exploring work within the limits listed below. There is no working arm: picking up objects exists
 only in simulation.
 
 ## How it works
@@ -30,6 +30,9 @@ flowchart LR
   colours, sides and numbers were actually heard.
 - **Navigation:** three SAC experts (path following, obstacle avoidance, coordinator)
   propose a velocity. The MPC executes it only if the 17 x 21 cm body keeps a 5 cm margin.
+- **Obstacles and people (since 26 December):** the robot corrects its pose for sensor and motor
+  delay, keeps one chosen path around an obstacle until it is blocked, and brakes when
+  something moves into its way.
 - **Target approach:** colour segmentation with depth, six colours.
 - **Area skills:** frontier exploration, returning home and named places, on a map built
   while driving. Its rule for avoiding swivel-chair feet is tested in simulation only.
@@ -62,7 +65,7 @@ optimistic there.
 The deployed controller is on par with MPC on every tick, at about one seventh of the median
 compute time per tick (5 ms against 35 ms on a workstation).
 
-### Real robot, 25 December 2026
+### Real robot, 25 December 2026 (earlier navigation version)
 
 | Test | Result |
 | --- | --- |
@@ -81,12 +84,33 @@ Errors compare the robot's own LiDAR scans before and after a motion; no tape me
 were made. The split by passage width was made after the runs, and many obstacle runs share
 nearly the same scene.
 
+### Real robot, 26 December 2026 (current navigation version)
+
+Five scenes, 2 m per run, three counted runs each, with the same code in every run.
+
+| Scene | Reached | Motion time (s) | Passages left / right (cm) |
+| --- | ---: | ---: | --- |
+| One box, forward | 3 of 3 | 8.3 to 11.8 | 75-77 / 79-81 |
+| Same box, backward | 3 of 3 | 8.1 to 10.9 | 63 / 75-76 |
+| Three boxes side by side, 57 cm wide, forward | 3 of 3 | 18.0 to 18.9 | 63-64 / 62-63 |
+| Box with its narrow face forward | 3 of 3 | 10.2 to 15.2 | 73-75 / 74-75 |
+| Person walking across, no box | 3 of 3 | 12.4 to 13.1 | - |
+
+Mean CPU load was 36 to 45% of the four cores and the highest temperature 52 °C. Eight pilot
+runs came before the counted ones and are not included; one of them stopped as stuck, probably
+against a shoe of a person standing in the path. The scenes differ from those of 25 December
+and most passages were wider, so the two success rates are not a direct comparison. The
+simulation table above does not include the 26 December changes.
+
 ### Known limits
 
-- Passages near 53 cm beside a large object are not passed.
-- The LiDAR misses objects lower than roughly 21 to 25 cm, such as swivel-chair feet.
+- Passages narrower than about 57 cm are not shown on the real robot: both 53 cm runs of
+  25 December stopped, and the current version was only tried there in simulation.
+- The LiDAR scans about 16 cm above the floor. It misses lower objects, shoes and swivel-chair
+  feet, and lost a box of about 18 cm at 1 m behind the robot. Use obstacles of at least 25 cm.
+- Beside the wide obstacle the robot first went left, then turned back and passed on the right.
 - Misheard numbers that form another valid command are executed.
-- One speaker, one room, one session.
+- One speaker, one room, two days.
 
 Aggregates are in [results/latest.json](results/latest.json) under `final_results`; its older
 entries describe the December 12 to 15 system. Raw logs, recordings, datasets, model weights
