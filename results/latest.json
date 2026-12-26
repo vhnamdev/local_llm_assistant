@@ -2591,10 +2591,10 @@
       }
     },
     "real_robot_2026_12_26": {
-      "scope": "current navigation version, 2 m per run, five scenes x 3 counted runs, same code in all; scenes differ from 2026-12-25",
+      "scope": "current navigation version, 2 m per run, six scenes x 3 counted runs, same code in all; scenes differ from 2026-12-25",
       "counted_runs": {
-        "n": 15,
-        "reached": 15
+        "n": 18,
+        "reached": 18
       },
       "by_scene": {
         "box_forward": {
@@ -2604,6 +2604,11 @@
             8.3,
             9.2,
             11.8
+          ],
+          "narrowest_gate_cm": [
+            64.7,
+            66.3,
+            65.2
           ]
         },
         "box_backward": {
@@ -2613,6 +2618,11 @@
             10.9,
             8.1,
             8.1
+          ],
+          "narrowest_gate_cm": [
+            66.7,
+            70.4,
+            67.7
           ]
         },
         "three_boxes_57cm_forward": {
@@ -2622,6 +2632,11 @@
             18.0,
             18.5,
             18.9
+          ],
+          "narrowest_gate_cm": [
+            57.0,
+            56.9,
+            57.0
           ]
         },
         "narrow_face_forward": {
@@ -2631,6 +2646,11 @@
             12.8,
             15.2,
             10.2
+          ],
+          "narrowest_gate_cm": [
+            66.2,
+            66.8,
+            62.5
           ]
         },
         "person_crossing": {
@@ -2641,18 +2661,36 @@
             13.1,
             12.4
           ]
+        },
+        "four_boxes_90cm_forward": {
+          "n": 3,
+          "reached": 3,
+          "motion_s": [
+            18.3,
+            17.0,
+            17.6
+          ],
+          "narrowest_gate_cm": [
+            50.2,
+            49.8,
+            49.9
+          ]
         }
       },
       "pilot_runs_not_counted": {
-        "n": 8,
-        "reached": 7
+        "n": 9,
+        "reached": 8
       },
       "mean_cpu_percent_range": [
-        36.0,
+        34.9,
         45.2
       ],
       "max_temperature_c": 51.8,
-      "error_reference": "robot odometry and LiDAR, no tape measurement"
+      "error_reference": "robot odometry and LiDAR, no tape measurement",
+      "extra_backward_return_runs": {
+        "n": 8,
+        "reached": 7
+      }
     }
   }
 }

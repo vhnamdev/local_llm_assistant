@@ -81,17 +81,23 @@ The navigation code was changed between the two days: v1 ran on 25 December, v2 
 | 2 m around an obstacle, passages of at least 57 cm | 25 | v1 | 14 of 15 reached (forward 9 of 9, backward 5 of 6) |
 | 2 m around an obstacle, one passage of 53 cm | 25 | v1 | 0 of 2, the robot stopped itself |
 | 2 m around an obstacle, disturbed by a person | 25 | v1 | 0 of 1 |
-| 2 m past one box, forward, passages 75 to 81 cm | 26 | v2 | 3 of 3 reached, 8.3 to 11.8 s |
-| 2 m past the same box, backward, passages 63 to 76 cm | 26 | v2 | 3 of 3 reached, 8.1 to 10.9 s |
-| 2 m past three boxes, 57 cm wide, passages 62 to 64 cm | 26 | v2 | 3 of 3 reached, 18.0 to 18.9 s |
-| 2 m past a box, narrow face forward, passages 73 to 75 cm | 26 | v2 | 3 of 3 reached, 10.2 to 15.2 s |
+| 2 m past one box, forward, gate 65 to 66 cm | 26 | v2 | 3 of 3 reached, 8.3 to 11.8 s |
+| 2 m past the same box, backward, gate 67 to 70 cm | 26 | v2 | 3 of 3 reached, 8.1 to 10.9 s |
+| 2 m past three boxes, 57 cm wide, gate 57 cm | 26 | v2 | 3 of 3 reached, 18.0 to 18.9 s |
+| 2 m past a box, narrow face forward, gate 63 to 67 cm | 26 | v2 | 3 of 3 reached, 10.2 to 15.2 s |
+| 2 m past four boxes, 90 cm wide, forward, gate 50 cm | 26 | v2 | 3 of 3 reached, 17.0 to 18.3 s |
 | 2 m with a person walking across, no box | 26 | v2 | 3 of 3 reached, 12.4 to 13.1 s |
 
-In total, v1 reached the goal in 14 of 18 obstacle runs and v2 in 15 of 15. The scenes differ
-and most v2 passages were wider, so this is not a direct comparison. Eight v2 pilot runs came
-before the counted ones and are not included; one of them stopped as stuck, probably against a
-shoe of a person standing in the path. Mean CPU load in the v2 runs was 36 to 45% of the four
-cores and the highest temperature 52 °C.
+"Gate" is the narrowest width the robot drove through, measured by its LiDAR on both sides of
+the body in one scan. The v1 passage widths were measured from the start pose only, which is
+too optimistic because an obstacle hides what is behind it.
+
+In total, v1 reached the goal in 14 of 18 obstacle runs and v2 in 18 of 18 counted runs. The
+scenes differ, so this is not a direct comparison. Nine v2 pilot runs came before the counted
+ones and are not included; one of them stopped as stuck, probably against a shoe of a person
+standing in the path. Eight more backward runs only brought the robot back: seven reached, and
+one did not start (see the limits). Mean CPU load in the counted v2 runs was 35 to 45% of the
+four cores and the highest temperature 52 °C.
 
 Errors compare the robot's own LiDAR scans before and after a motion; no tape measurements
 were made. The split of the v1 runs by passage width was made afterwards, and many obstacle
@@ -99,11 +105,12 @@ runs share nearly the same scene. The simulation table above does not include th
 
 ### Known limits
 
-- Passages narrower than about 57 cm are not shown on the real robot: both 53 cm runs of
-  25 December stopped, and the current version was only tried there in simulation.
+- The narrowest gate shown on the real robot is 50 cm, driving forward. From the goal side of
+  the same scene the robot found no safe way back and stood still.
 - The LiDAR scans about 16 cm above the floor. It misses lower objects, shoes and swivel-chair
   feet, and lost a box of about 18 cm at 1 m behind the robot. Use obstacles of at least 25 cm.
-- Beside the wide obstacle the robot first went left, then turned back and passed on the right.
+- It cannot see behind an obstacle: beside the three boxes it first went left, found that side
+  narrower than it looked, turned back and passed on the right.
 - Misheard numbers that form another valid command are executed.
 - One speaker, one room, two days.
 
