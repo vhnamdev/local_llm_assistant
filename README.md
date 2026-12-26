@@ -65,42 +65,37 @@ optimistic there.
 The deployed controller is on par with MPC on every tick, at about one seventh of the median
 compute time per tick (5 ms against 35 ms on a workstation).
 
-### Real robot, 25 December 2026 (earlier navigation version)
+### Real robot, 25 and 26 December 2026
 
-| Test | Result |
-| --- | --- |
-| Recorded spoken movement commands | 19 of 27 understood, 4 declined, 4 run with a wrong number |
-| Recorded sentences that must not move the robot | 8 of 8 rejected |
-| Single moves of 50 cm to 1 m (n=15) | largest error 1.6 cm |
-| Single turns (n=10) | mean error 0.99°, largest 2.4° |
-| 2 m around an obstacle, all runs | 14 of 18 reached the goal, no contact reported |
-| - both passages at least 57 cm, undisturbed | 14 of 15 (forward 9 of 9, backward 5 of 6) |
-| - disturbed by a person walking past | 0 of 1 |
-| - one passage of 53 cm beside a box | 0 of 2, the robot stopped itself |
-| "Go to the blue object" | 3 of 3 reached (the first was reported as a failure; fixed) |
-| Exploration | 2 valid runs, 21.4 and 16.1 m² mapped, chair feet touched |
+The navigation code was changed between the two days: v1 ran on 25 December, v2 (current) on
+26 December.
+
+| Test | Day | Version | Result |
+| --- | --- | --- | --- |
+| Recorded spoken movement commands | 25 | v1 | 19 of 27 understood, 4 declined, 4 run with a wrong number |
+| Recorded sentences that must not move the robot | 25 | v1 | 8 of 8 rejected |
+| Single moves of 50 cm to 1 m (n=15) | 25 | v1 | largest error 1.6 cm |
+| Single turns (n=10) | 25 | v1 | mean error 0.99°, largest 2.4° |
+| "Go to the blue object" | 25 | v1 | 3 of 3 reached (the first was reported as a failure; fixed) |
+| Exploration | 25 | v1 | 2 valid runs, 21.4 and 16.1 m² mapped, chair feet touched |
+| 2 m around an obstacle, passages of at least 57 cm | 25 | v1 | 14 of 15 reached (forward 9 of 9, backward 5 of 6) |
+| 2 m around an obstacle, one passage of 53 cm | 25 | v1 | 0 of 2, the robot stopped itself |
+| 2 m around an obstacle, disturbed by a person | 25 | v1 | 0 of 1 |
+| 2 m past one box, forward, passages 75 to 81 cm | 26 | v2 | 3 of 3 reached, 8.3 to 11.8 s |
+| 2 m past the same box, backward, passages 63 to 76 cm | 26 | v2 | 3 of 3 reached, 8.1 to 10.9 s |
+| 2 m past three boxes, 57 cm wide, passages 62 to 64 cm | 26 | v2 | 3 of 3 reached, 18.0 to 18.9 s |
+| 2 m past a box, narrow face forward, passages 73 to 75 cm | 26 | v2 | 3 of 3 reached, 10.2 to 15.2 s |
+| 2 m with a person walking across, no box | 26 | v2 | 3 of 3 reached, 12.4 to 13.1 s |
+
+In total, v1 reached the goal in 14 of 18 obstacle runs and v2 in 15 of 15. The scenes differ
+and most v2 passages were wider, so this is not a direct comparison. Eight v2 pilot runs came
+before the counted ones and are not included; one of them stopped as stuck, probably against a
+shoe of a person standing in the path. Mean CPU load in the v2 runs was 36 to 45% of the four
+cores and the highest temperature 52 °C.
 
 Errors compare the robot's own LiDAR scans before and after a motion; no tape measurements
-were made. The split by passage width was made after the runs, and many obstacle runs share
-nearly the same scene.
-
-### Real robot, 26 December 2026 (current navigation version)
-
-Five scenes, 2 m per run, three counted runs each, with the same code in every run.
-
-| Scene | Reached | Motion time (s) | Passages left / right (cm) |
-| --- | ---: | ---: | --- |
-| One box, forward | 3 of 3 | 8.3 to 11.8 | 75-77 / 79-81 |
-| Same box, backward | 3 of 3 | 8.1 to 10.9 | 63 / 75-76 |
-| Three boxes side by side, 57 cm wide, forward | 3 of 3 | 18.0 to 18.9 | 63-64 / 62-63 |
-| Box with its narrow face forward | 3 of 3 | 10.2 to 15.2 | 73-75 / 74-75 |
-| Person walking across, no box | 3 of 3 | 12.4 to 13.1 | - |
-
-Mean CPU load was 36 to 45% of the four cores and the highest temperature 52 °C. Eight pilot
-runs came before the counted ones and are not included; one of them stopped as stuck, probably
-against a shoe of a person standing in the path. The scenes differ from those of 25 December
-and most passages were wider, so the two success rates are not a direct comparison. The
-simulation table above does not include the 26 December changes.
+were made. The split of the v1 runs by passage width was made afterwards, and many obstacle
+runs share nearly the same scene. The simulation table above does not include the v2 changes.
 
 ### Known limits
 
